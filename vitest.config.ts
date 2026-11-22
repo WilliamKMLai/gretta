@@ -15,6 +15,13 @@ import react from '@vitejs/plugin-react';
  */
 export default defineConfig({
   test: {
+    /*
+     * Cap concurrent forks so high-core developer machines (especially macOS
+     * checkouts under ~/Documents where VFS/fileproviderd contends across
+     * thousands of @fluentui/react-icons module opens + jsdom heaps) stay fast
+     * and never hit 5s worker/render starvation timeouts.
+     */
+    maxWorkers: 4,
     execArgv: ['--no-experimental-webstorage'],
     projects: [
       {

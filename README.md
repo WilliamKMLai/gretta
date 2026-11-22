@@ -72,7 +72,7 @@ have seen and approved. Your document text is never transmitted.
 
 - **Node.js ≥ 22.13**
 - **pnpm** (`npm i -g pnpm`) — pnpm 11 requires Node 22.13+
-- **Ollama** running locally with at least one model pulled (`ollama pull llama3.1:8b`)
+- **Ollama** running locally with at least one model pulled (`ollama pull llama3.1:8b`, or downloaded in one click inside the GRETTA pane)
 - **Microsoft Word** — Windows, Mac, or word on the web (Microsoft 365)
 
 > **On a Mac?** You do **not** need Node.js, `pnpm`, Homebrew, or Ollama pre-installed — the one-step macOS installer below sets up everything automatically in your user folder.
@@ -117,6 +117,8 @@ pnpm start           # (alias: pnpm dev:mac) — then quit and reopen Word once
 ```
 
 On Windows, `pnpm start` registers `manifest\manifest.xml` directly in your user profile (`HKCU\Software\Microsoft\Office\16.0\Wef\Developer` — no network folder sharing needed). On macOS, it copies the manifest to Word's `wef` folder and runs the bundled HTTPS proxy alongside Vite and the KB companion because Word for Mac's WKWebView blocks HTTPS pages from calling `http://localhost`; GRETTA auto-detects `https://localhost:11435` on first connection. Full platform details and fallbacks live in [docs/SIDELOADING.md](docs/SIDELOADING.md).
+
+**Missing a model?** If you skip terminal model pulls (for example with `--skip-models`) or later enable the knowledge base or vision, you can download missing text, embedding, and vision models in one click straight from the GRETTA pane in Word via your local Ollama.
 
 To work on the UI without Word at all:
 
