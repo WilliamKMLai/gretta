@@ -11,6 +11,7 @@ export type {
   OllamaModel,
   OllamaModelDetails,
   OllamaOptions,
+  PullProgressEvent,
   StreamEvent,
 } from './client.types';
 export { createOllamaClient, type OllamaClientConfig } from './client';

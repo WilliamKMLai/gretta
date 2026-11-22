@@ -6,7 +6,13 @@
  */
 import { OllamaError, StreamError } from '../../types/errors';
 import { createOllamaClient } from './client';
-import type { ChatRequest, GenerateRequest, HttpTransport, StreamEvent } from './client.types';
+import type {
+  ChatRequest,
+  GenerateRequest,
+  HttpTransport,
+  PullProgressEvent,
+  StreamEvent,
+} from './client.types';
 
 const BASE = 'http://127.0.0.1:11434';
 const enc = new TextEncoder();
@@ -541,5 +547,135 @@ describe('embed', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('OllamaClient · pullModel', () => {
+  async function drainPull(
+    iterable: AsyncIterable<PullProgressEvent>,
+  ): Promise<{ events: PullProgressEvent[]; error: unknown }> {
+    const events: PullProgressEvent[] = [];
+    try {
+      for await (const event of iterable) events.push(event);
+      return { events, error: null };
+    } catch (error) {
+      return { events, error };
+    }
+  }
+
+  it('streams POST /api/pull NDJSON progress events to completion', async () => {
+    let captured: { url: string; init: RequestInit } | null = null;
+    const lines = [
+      '{"status":"pulling manifest"}\n',
+      '{"status":"pulling 8eeb52dfb3bb","digest":"sha256:8eeb52dfb3bb","total":4000,"completed":2000}\n',
+      '{"status":"verifying sha256 digest"}\n',
+      '{"status":"success"}\n',
+    ];
+    const client = createOllamaClient({
+      baseUrl: BASE,
+      transport: (url, init) => {
+        captured = { url, init };
+        return Promise.resolve(chunkedResponse(lines));
+      },
+    });
+
+    const { events, error } = await drainPull(client.pullModel('llama3.1:8b'));
+    expect(error).toBeNull();
+    expect(captured).not.toBeNull();
+    const { url, init } = captured as unknown as { url: string; init: RequestInit };
+    expect(url).toBe(`${BASE}/api/pull`);
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({ model: 'llama3.1:8b', stream: true });
+    expect(events).toEqual([
+      { status: 'pulling manifest' },
+      {
+        status: 'pulling 8eeb52dfb3bb',
+        digest: 'sha256:8eeb52dfb3bb',
+        total: 4000,
+        completed: 2000,
+      },
+      { status: 'verifying sha256 digest' },
+      { status: 'success' },
+    ]);
+  });
+
+  it('throws OllamaError("http") on a mid-stream {"error"} line after HTTP 200', async () => {
+    const client = createOllamaClient({
+      baseUrl: BASE,
+      transport: respondWith(
+        chunkedResponse([
+          '{"status":"pulling manifest"}\n',
+          '{"error":"pull model manifest: file does not exist"}\n',
+        ]),
+      ),
+    });
+
+    const { events, error } = await drainPull(client.pullModel('nonexistent:tag'));
+    expect(events).toEqual([{ status: 'pulling manifest' }]);
+    expect(error).toBeInstanceOf(OllamaError);
+    expect(error).toMatchObject({
+      kind: 'http',
+      message: 'pull model manifest: file does not exist',
+    });
+  });
+
+  it('does not impose a short request timeout on multi-minute pulls', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = createOllamaClient({
+        baseUrl: BASE,
+        timeoutMs: 100, // even with a tiny stream timeout configured on the client
+        transport: () =>
+          new Promise<Response>((resolve) => {
+            setTimeout(() => {
+              resolve(
+                chunkedResponse(['{"status":"pulling manifest"}\n', '{"status":"success"}\n']),
+              );
+            }, 600_000);
+          }),
+      });
+
+      const pending = drainPull(client.pullModel('llama3.1:8b'));
+      await vi.advanceTimersByTimeAsync(600_000);
+      const { events, error } = await pending;
+      expect(error).toBeNull();
+      expect(events).toEqual([{ status: 'pulling manifest' }, { status: 'success' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels the underlying stream cleanly without error when AbortSignal fires', async () => {
+    let cancelled = false;
+    let releaseGate: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (releaseGate = resolve));
+    let sentFirst = false;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (!sentFirst) {
+          sentFirst = true;
+          controller.enqueue(enc.encode('{"status":"pulling manifest"}\n'));
+          return;
+        }
+        await gate;
+      },
+      cancel() {
+        cancelled = true;
+        releaseGate();
+      },
+    });
+    const client = createOllamaClient({
+      baseUrl: BASE,
+      transport: respondWith(new Response(body, { status: 200 })),
+    });
+
+    const controller = new AbortController();
+    const events: PullProgressEvent[] = [];
+    for await (const event of client.pullModel('llama3.1:8b', controller.signal)) {
+      events.push(event);
+      controller.abort();
+    }
+    expect(events).toEqual([{ status: 'pulling manifest' }]);
+    expect(cancelled).toBe(true);
   });
 });

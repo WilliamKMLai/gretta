@@ -31,6 +31,9 @@ const stubOllama: OllamaClient = {
   generate: () => {
     throw new Error('unused');
   },
+  pullModel: () => {
+    throw new Error('unused');
+  },
 };
 
 beforeEach(() => {

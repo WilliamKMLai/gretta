@@ -57,6 +57,9 @@ function makeChatClient(requests: ChatRequest[], responseText = 'Generated resul
     generate: () => {
       throw new Error('unused');
     },
+    pullModel: () => {
+      throw new Error('unused');
+    },
   };
 }
 

@@ -69,6 +69,9 @@ function stubOllama(embed: OllamaClient['embed']): OllamaClient {
     generate: () => {
       throw new Error('unused');
     },
+    pullModel: () => {
+      throw new Error('unused');
+    },
   };
 }
 

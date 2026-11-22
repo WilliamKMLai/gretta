@@ -13,11 +13,21 @@ import type {
   OllamaClient,
   OllamaModel,
   OllamaModelDetails,
+  PullProgressEvent,
   StreamEvent,
 } from './client.types';
 import { classifyFetchFailure } from './diagnostics';
-import { parseEmbeddings, parseShow, parseTags, parseVersion } from './schemas';
-import { parseChatLine, parseGenerateLine } from './schemas';
+import { NdjsonParser } from './ndjson';
+import {
+  parseChatLine,
+  parseEmbeddings,
+  parseGenerateLine,
+  parsePullChunk,
+  parseShow,
+  parseTags,
+  parseVersion,
+  tryParseErrorBody,
+} from './schemas';
 import { runStream, throwForStatus } from './stream';
 import { composeAbort, defaultTransport } from './transport';
 
@@ -215,6 +225,113 @@ export function createOllamaClient(config: OllamaClientConfig): OllamaClient {
         timeoutMs,
         parseChunk: parseGenerateLine,
       });
+    },
+
+    async *pullModel(
+      name: string,
+      signal?: AbortSignal,
+    ): AsyncGenerator<PullProgressEvent, void, unknown> {
+      const isCallerAborted = (): boolean => signal?.aborted === true;
+      if (isCallerAborted()) return;
+
+      // Multi-GB pulls legitimately run for minutes with pauses during layer
+      // verification; timeoutMs=0 leaves no short request timer armed.
+      const abort = composeAbort(signal, 0);
+      let response: Response;
+      try {
+        response = await transport(endpoint('/api/pull'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: name, stream: true }),
+          signal: abort.signal,
+        });
+      } catch (cause) {
+        abort.cleanup();
+        if (isCallerAborted()) return;
+        const kind = await classifyFetchFailure(config.baseUrl, transport, signal);
+        if (isCallerAborted()) return;
+        throw kind === 'offline'
+          ? new OllamaError(
+              'offline',
+              'Ollama is not reachable. Is it running? Try `ollama serve`.',
+              { cause },
+            )
+          : new OllamaError(
+              'cors-or-mixed-content',
+              'Ollama is running but the browser blocked the call (CORS or mixed content). Run the connection check for a walkthrough.',
+              { cause },
+            );
+      }
+
+      try {
+        if (!response.ok) {
+          const text = await response.text().catch(() => '');
+          const serverMessage = tryParseErrorBody(text);
+          const status = String(response.status);
+          throw new OllamaError('http', serverMessage ?? `Ollama answered HTTP ${status}.`, {
+            code: status,
+          });
+        }
+        if (response.body === null) {
+          throw new OllamaError('invalid-response', 'Ollama returned an empty response body.');
+        }
+
+        const reader = response.body.getReader();
+        const parser = new NdjsonParser();
+        const onAbort = (): void => {
+          void reader.cancel().catch(() => undefined);
+        };
+        if (abort.signal.aborted) onAbort();
+        else abort.signal.addEventListener('abort', onAbort, { once: true });
+
+        try {
+          for (;;) {
+            let read: ReadableStreamReadResult<Uint8Array>;
+            try {
+              read = await reader.read();
+            } catch (cause) {
+              if (isCallerAborted()) return;
+              throw new OllamaError(
+                'http',
+                'The connection to Ollama was interrupted while downloading the model.',
+                { cause },
+              );
+            }
+            const lines = read.done ? parser.flush() : parser.push(read.value);
+            for (const line of lines) {
+              let json: unknown;
+              try {
+                json = JSON.parse(line);
+              } catch (cause) {
+                throw new OllamaError(
+                  'invalid-response',
+                  'Ollama sent a pull line that is not valid JSON.',
+                  { cause },
+                );
+              }
+              let event: PullProgressEvent;
+              try {
+                event = parsePullChunk(json);
+              } catch (cause) {
+                if (cause instanceof OllamaError) throw cause;
+                throw new OllamaError(
+                  'invalid-response',
+                  'Ollama sent a pull progress chunk with an unexpected shape.',
+                  { cause },
+                );
+              }
+              yield event;
+            }
+            if (read.done) return;
+          }
+        } finally {
+          abort.signal.removeEventListener('abort', onAbort);
+          void reader.cancel().catch(() => undefined);
+        }
+      } finally {
+        abort.abort();
+        abort.cleanup();
+      }
     },
   };
 }
