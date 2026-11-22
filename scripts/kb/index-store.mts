@@ -27,7 +27,7 @@ import type {
   RetrievedChunk,
 } from '../../src/types/knowledgebase';
 import { DEFAULT_CHUNK_OPTIONS, chunkBlocks } from './chunk.mts';
-import { EmbedUnreachableError, createEmbedder } from './embedder.mts';
+import { EmbedModelError, EmbedUnreachableError, createEmbedder } from './embedder.mts';
 import { createDescriber } from './describer.mts';
 import { describeFigure, materializeFigure, sourceResolver } from './figure-service.mts';
 import type { FigureContext, FigureImageResult } from './figure-service.mts';
@@ -96,6 +96,11 @@ export class CollectionIndexer {
   /** This collection's embedding model — the registry's grouping key for query dedupe. */
   get embeddingModel(): string {
     return this.config.embeddingModel;
+  }
+
+  /** In-memory phase — lets `CollectionRegistry` check recovery state without SQL queries. */
+  get currentPhase(): IndexPhase {
+    return this.phase;
   }
 
   /**
@@ -300,6 +305,13 @@ export class CollectionIndexer {
             this.message = error.message;
             this.emit({ type: 'error', path: null, message: error.message });
             this.emit({ type: 'phase', phase: 'ollama-unreachable' });
+            return;
+          }
+          if (error instanceof EmbedModelError) {
+            const message = `Embedding model "${this.config.embeddingModel}" is not installed in Ollama (or does not support embeddings).`;
+            this.message = message;
+            this.emit({ type: 'error', path: null, message });
+            this.emit({ type: 'phase', phase: 'error' });
             return;
           }
           if (isTex) texSkipped = true;

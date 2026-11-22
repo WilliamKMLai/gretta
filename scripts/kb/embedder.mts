@@ -30,6 +30,25 @@ export class EmbedUnreachableError extends Error {
   }
 }
 
+/**
+ * Thrown when the configured model is missing (HTTP 404) or does not support
+ * embeddings (HTTP 400). Retrying will not fix this without user action, so the
+ * indexer fails fast rather than skipping every file one by one.
+ */
+export class EmbedModelError extends Error {
+  readonly model: string;
+  readonly status: number;
+  constructor(model: string, status: number, detail = '') {
+    const suffix = detail !== '' ? `: ${detail}` : '';
+    super(
+      `Embedding model "${model}" is not installed in Ollama or does not support embeddings (HTTP ${String(status)}${suffix}).`,
+    );
+    this.name = 'EmbedModelError';
+    this.model = model;
+    this.status = status;
+  }
+}
+
 interface EmbedResponse {
   embeddings?: number[][];
   embedding?: number[];
@@ -70,7 +89,13 @@ export class OllamaEmbedder implements Embedder {
       );
     }
     if (!response.ok) {
-      const detail = await response.text().catch(() => '');
+      const detail = (await response.text().catch(() => '')).trim();
+      if (
+        response.status === 404 ||
+        (response.status === 400 && /does not support embeddings/iu.test(detail))
+      ) {
+        throw new EmbedModelError(this.model, response.status, detail);
+      }
       throw new Error(
         `Ollama /api/embed returned HTTP ${String(response.status)} ${detail}`.trim(),
       );

@@ -21,11 +21,16 @@ describe('toPatch', () => {
     expect(toPatch('ollamaUrl', '  https://localhost:11435  ')).toEqual({
       ollamaUrl: 'https://localhost:11435',
     });
+    expect(toPatch('kbUrl', '  http://localhost:11436  ')).toEqual({
+      kbUrl: 'http://localhost:11436',
+    });
   });
 
   it('rejects URLs without a scheme, and empty ones', () => {
     expect(toPatch('ollamaUrl', 'localhost:11434')).toBeNull();
     expect(toPatch('ollamaUrl', '')).toBeNull();
+    expect(toPatch('kbUrl', 'localhost:11436')).toBeNull();
+    expect(toPatch('kbUrl', '')).toBeNull();
   });
 
   it('rejects a non-http scheme', () => {

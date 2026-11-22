@@ -274,6 +274,35 @@ describe('CollectionIndexer query-matrix caching', () => {
     expect(store.setTexMacroHash).not.toHaveBeenCalled();
   });
 
+  it('fails fast with phase "error" on missing/unsupported embedding model without parsing remaining files or setting lastIndexedAt', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 404,
+      text: () => Promise.resolve('model not found'),
+    } as Response);
+    dir = mkdtempSync(join(tmpdir(), 'kb-index-'));
+    writeFileSync(join(dir, '01-first.txt'), 'First document content.');
+    writeFileSync(join(dir, '02-second.txt'), 'Second document content.');
+    writeFileSync(join(dir, '03-third.txt'), 'Third document content.');
+    const store = createFakeStore({ fileHash: null });
+    const indexer = new CollectionIndexer(
+      config({ folders: [dir], embeddingModel: 'nomic-embed-text:latest' }),
+      asStore(store),
+      DEFAULTS,
+      'http://127.0.0.1:11434',
+    );
+
+    await indexer.reindex();
+
+    const status = indexer.status();
+    expect(status.phase).toBe('error');
+    expect(status.message).toContain('nomic-embed-text:latest');
+    expect(status.skipped).toEqual([]);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(store.markIndexed).not.toHaveBeenCalled();
+    expect(store.replaceFile).not.toHaveBeenCalled();
+  });
+
   it('cancelling mid-embed prevents store.replaceFile from writing orphaned chunks', async () => {
     dir = mkdtempSync(join(tmpdir(), 'kb-index-'));
     writeFileSync(join(dir, 'doc.txt'), 'Hello world.');

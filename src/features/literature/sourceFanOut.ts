@@ -23,13 +23,10 @@
  * `etiquette.ts` is per client instance and these are four different hosts.
  * Sequencing *within* a client is untouched.
  */
-import {
-  createCrossrefClient,
-  createOpenAlexClient,
-  createPubMedClient,
-  queryText,
-} from '../../services/literature';
-import type { ApprovedQuery, LiteratureClientConfig } from '../../services/literature';
+import { getServices } from '../../app/services';
+import type { LiteratureServices } from '../../app/services';
+import { queryText } from '../../services/literature';
+import type { ApprovedQuery } from '../../services/literature';
 import type { LiteratureRecord } from '../../types/literature';
 import type { FailedSource, SourceQuery } from './literature.store';
 
@@ -70,9 +67,9 @@ export interface FanOutSettings {
 export function buildSourceDescriptors(
   query: ApprovedQuery,
   settings: FanOutSettings,
-  shared: LiteratureClientConfig,
   fromYear: number | null,
   signal: AbortSignal,
+  literature: LiteratureServices = getServices().literature,
 ): SourceDescriptor[] {
   const perSource = settings.litResultsPerSource;
   const text = queryText(query);
@@ -86,7 +83,7 @@ export function buildSourceDescriptors(
       query: text,
       note: 'Retried with terms OR-ed if the strict query matched nothing.',
       run: async () => {
-        const result = await createPubMedClient(shared).searchDetailed(query, perSource, signal);
+        const result = await literature.pubmed.searchDetailed(query, perSource, signal);
         return { records: result.records, medlineIndexed: result.medlineIndexed };
       },
     });
@@ -99,12 +96,7 @@ export function buildSourceDescriptors(
       query: text,
       note: 'Sent to Crossref, filtered to preprints from this server — it publishes no search API of its own.',
       run: async () => ({
-        records: await createCrossrefClient(shared).searchPreprints(
-          query,
-          perSource,
-          server,
-          signal,
-        ),
+        records: await literature.crossref.searchPreprints(query, perSource, server, signal),
       }),
     });
   }
@@ -114,7 +106,7 @@ export function buildSourceDescriptors(
       source: 'OpenAlex',
       query: text,
       run: async () => ({
-        records: await createOpenAlexClient(shared).search(query, perSource, fromYear, signal),
+        records: await literature.openalex.search(query, perSource, fromYear, signal),
       }),
     });
   }

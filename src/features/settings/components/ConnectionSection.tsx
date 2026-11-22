@@ -91,7 +91,7 @@ export function ConnectionSection({
 
   return (
     <div className={styles.section}>
-      <Subtitle2>Connection</Subtitle2>
+      <Subtitle2 as="h3">Connection</Subtitle2>
       <Field
         label="Ollama server URL"
         required
@@ -161,7 +161,7 @@ export function ConnectionSection({
           <MessageBarBody>
             <MessageBarTitle>Connected to Ollama {test.version}</MessageBarTitle>
             {test.models === 0
-              ? 'No models installed yet — pull one with `ollama pull llama3.1`.'
+              ? 'No models installed yet — pull one with `ollama pull llama3.1:8b`.'
               : `${String(test.models)} model${test.models === 1 ? '' : 's'} available.`}
           </MessageBarBody>
         </MessageBar>

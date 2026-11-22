@@ -18,10 +18,36 @@ import { createOfficeService } from '../services/office';
 import type { HostInfo, OfficeService } from '../services/office';
 import { createKnowledgeBaseClient } from '../services/knowledgebase';
 import type { KnowledgeBaseClient, KnowledgeBaseClientConfig } from '../services/knowledgebase';
-import { MAC_PROXY_URL, createOllamaClient } from '../services/ollama';
+import {
+  createCrossrefClient,
+  createOpenAlexClient,
+  createPubMedClient,
+} from '../services/literature';
+import type { LiteratureClientConfig, OpenAlexClient, PubMedClient } from '../services/literature';
+import { createOllamaClient, findOllama } from '../services/ollama';
 import type { OllamaClient, OllamaClientConfig } from '../services/ollama';
 import { storageService } from '../services/storage';
 import type { StorageService } from '../services/storage';
+
+export type CrossrefClientService = ReturnType<typeof createCrossrefClient>;
+
+/**
+ * Scholarly literature clients (ADR-028/031). Cached on the user's configured
+ * `litContactEmail` + `litOpenAlexKey` so per-host rate-limit pacing
+ * (`lastRequestAt` / learned `pacingMs`) persists across `biorxiv`, `medrxiv`,
+ * `lookupUpdates`, `enrich`, and repeat searches.
+ */
+export interface LiteratureServices {
+  pubmed: PubMedClient;
+  openalex: OpenAlexClient;
+  crossref: CrossrefClientService;
+}
+
+export interface LiteratureClientFactories {
+  pubmed?: (config: LiteratureClientConfig) => PubMedClient;
+  openalex?: (config: LiteratureClientConfig) => OpenAlexClient;
+  crossref?: (config: LiteratureClientConfig) => CrossrefClientService;
+}
 
 export interface Services {
   office: OfficeService;
@@ -30,10 +56,35 @@ export interface Services {
   clipboard: ClipboardService;
   /** Local knowledge-base companion (ADR-020); optional at runtime. */
   kb: KnowledgeBaseClient;
+  /** Opt-in scholarly literature clients (ADR-028); never touched by generation. */
+  literature: LiteratureServices;
 }
 
 /** jsdom/browser fallback so tests and dev tools need zero setup. */
 const BROWSER_HOST: HostInfo = { available: false, host: 'unknown', platform: 'unknown' };
+
+const KB_HTTPS_URL = 'https://localhost:11436';
+const KB_HTTP_URL = 'http://127.0.0.1:11436';
+
+function alternateKbLoopbackUrl(configuredUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(configuredUrl);
+  } catch {
+    return null;
+  }
+  const isLoopback = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+  if (
+    !isLoopback ||
+    parsed.port !== '11436' ||
+    (parsed.pathname !== '/' && parsed.pathname !== '')
+  ) {
+    return null;
+  }
+  if (parsed.protocol === 'https:') return KB_HTTP_URL;
+  if (parsed.protocol === 'http:') return KB_HTTPS_URL;
+  return null;
+}
 
 /**
  * OllamaClient façade that resolves the base URL from the settings store on
@@ -46,33 +97,42 @@ export function createSettingsBoundOllamaClient(
     factory({ baseUrl: baseUrl ?? useSettingsStore.getState().ollamaUrl });
   return {
     /*
-     * Tries the configured address, then the Mac HTTPS proxy once.
+     * Tries the configured address, then the alternate loopback endpoint
+     * (`DIRECT_URL` ↔ `MAC_PROXY_URL`) once via `findOllama`.
      *
-     * Word for Mac runs the pane in WKWebView, which refuses to let an HTTPS
-     * page call `http://localhost`. GRETTA ships a proxy for exactly this, but
-     * the user previously had to notice the failure, find the Mac section of
-     * the README, and edit the server URL by hand — a documentation fix for
-     * something the app can resolve itself, since both candidate addresses are
-     * known.
-     *
-     * The setting is rewritten only on success, so a genuinely offline daemon
-     * leaves the configuration untouched and the original error intact.
+     * Word for Mac runs the pane in WKWebView, which blocks HTTPS → HTTP
+     * loopback calls (`DIRECT_URL → MAC_PROXY_URL`), while switching back to
+     * `pnpm dev:web` or a non-proxy browser session goes the opposite way
+     * (`MAC_PROXY_URL → DIRECT_URL`). Custom remote URLs are never rewritten,
+     * and settings are updated only when the fallback actually answers.
      */
     health: async (signal, baseUrlOverride) => {
       if (baseUrlOverride !== undefined) return client(baseUrlOverride).health(signal);
 
       const configured = useSettingsStore.getState().ollamaUrl;
-      try {
-        return await client(configured).health(signal);
-      } catch (error) {
-        if (configured === MAC_PROXY_URL) throw error;
-        const viaProxy = await client(MAC_PROXY_URL)
-          .health(signal)
-          .catch(() => null);
-        if (viaProxy === null) throw error;
-        useSettingsStore.getState().setSettings({ ollamaUrl: MAC_PROXY_URL });
-        return viaProxy;
+      const attempt: {
+        health: Awaited<ReturnType<OllamaClient['health']>> | null;
+        error: unknown;
+      } = { health: null, error: undefined };
+
+      const found = await findOllama(configured, async (candidate) => {
+        try {
+          attempt.health = await client(candidate).health(signal);
+          return true;
+        } catch (error) {
+          if (signal?.aborted === true) throw error;
+          if (candidate === configured) attempt.error = error;
+          return false;
+        }
+      });
+
+      if (found.url === null || attempt.health === null) {
+        throw attempt.error;
       }
+      if (found.changed) {
+        useSettingsStore.getState().setSettings({ ollamaUrl: found.url });
+      }
+      return attempt.health;
     },
     listModels: (signal) => client().listModels(signal),
     showModel: (name, signal) => client().showModel(name, signal),
@@ -84,14 +144,31 @@ export function createSettingsBoundOllamaClient(
 
 /**
  * KnowledgeBaseClient façade that resolves the companion URL from settings on
- * every call, mirroring the Ollama façade above.
+ * every call, with bi-directional loopback scheme fallback
+ * (`https://localhost:11436` ↔ `http://127.0.0.1:11436`) on `health()`.
  */
 export function createSettingsBoundKbClient(
   factory: (config: KnowledgeBaseClientConfig) => KnowledgeBaseClient = createKnowledgeBaseClient,
 ): KnowledgeBaseClient {
-  const client = (): KnowledgeBaseClient => factory({ baseUrl: useSettingsStore.getState().kbUrl });
+  const client = (baseUrl?: string): KnowledgeBaseClient =>
+    factory({ baseUrl: baseUrl ?? useSettingsStore.getState().kbUrl });
   return {
-    health: (signal) => client().health(signal),
+    health: async (signal) => {
+      const configured = useSettingsStore.getState().kbUrl;
+      try {
+        return await client(configured).health(signal);
+      } catch (error) {
+        if (signal?.aborted === true) throw error;
+        const fallback = alternateKbLoopbackUrl(configured);
+        if (fallback === null || fallback === configured) throw error;
+        const viaFallback = await client(fallback)
+          .health(signal)
+          .catch(() => null);
+        if (viaFallback === null) throw error;
+        useSettingsStore.getState().setSettings({ kbUrl: fallback });
+        return viaFallback;
+      }
+    },
     listCollections: (signal) => client().listCollections(signal),
     upsertCollection: (config, signal) => client().upsertCollection(config, signal),
     deleteCollection: (id, signal) => client().deleteCollection(id, signal),
@@ -103,6 +180,52 @@ export function createSettingsBoundKbClient(
   };
 }
 
+/**
+ * LiteratureServices façade that caches client instances keyed on
+ * `litContactEmail + litOpenAlexKey` so rate-limit state survives across calls
+ * while credential edits in Settings take effect immediately.
+ */
+export function createSettingsBoundLiteratureServices(
+  factories: LiteratureClientFactories = {},
+): LiteratureServices {
+  const makePubMed = factories.pubmed ?? createPubMedClient;
+  const makeOpenAlex = factories.openalex ?? createOpenAlexClient;
+  const makeCrossref = factories.crossref ?? createCrossrefClient;
+
+  let cachedKey: string | null = null;
+  let cached: LiteratureServices | null = null;
+
+  const resolve = (): LiteratureServices => {
+    const { litContactEmail, litOpenAlexKey } = useSettingsStore.getState();
+    const key = `${litContactEmail}\u0000${litOpenAlexKey}`;
+    if (cached === null || cachedKey !== key) {
+      const shared: LiteratureClientConfig = {
+        contactEmail: litContactEmail,
+        apiKey: litOpenAlexKey,
+      };
+      cachedKey = key;
+      cached = {
+        pubmed: makePubMed(shared),
+        openalex: makeOpenAlex(shared),
+        crossref: makeCrossref(shared),
+      };
+    }
+    return cached;
+  };
+
+  return {
+    get pubmed(): PubMedClient {
+      return resolve().pubmed;
+    },
+    get openalex(): OpenAlexClient {
+      return resolve().openalex;
+    },
+    get crossref(): CrossrefClientService {
+      return resolve().crossref;
+    },
+  };
+}
+
 export function createDefaultServices(hostInfo: HostInfo): Services {
   return {
     office: createOfficeService(hostInfo),
@@ -110,6 +233,7 @@ export function createDefaultServices(hostInfo: HostInfo): Services {
     storage: storageService,
     clipboard: createClipboardService(),
     kb: createSettingsBoundKbClient(),
+    literature: createSettingsBoundLiteratureServices(),
   };
 }
 
@@ -130,4 +254,9 @@ export function getServices(): Services {
 /** Test/dev only — swap implementations. */
 export function setServices(overrides: Partial<Services>): void {
   current = { ...getServices(), ...overrides };
+}
+
+/** Test/dev only — discard cached composition-root instances. */
+export function resetServices(): void {
+  current = null;
 }

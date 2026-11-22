@@ -20,9 +20,10 @@
  * It is safe to re-run. Nothing here is destructive.
  */
 import { execSync, spawnSync } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
@@ -35,6 +36,13 @@ const pinnedPnpm =
     ? pkg.packageManager
     : 'pnpm@11.13.1';
 
+const CERT_DAYS = 365;
+const MIN_CERT_DAYS_REMAINING = 7;
+const MS_PER_DAY = 86_400_000;
+
+/** Matches `EMBEDDING_HINTS` in `src/features/knowledgebase/embeddingModels.ts`. */
+export const EMBEDDING_MODEL_RE = /embed|bge|minilm|gte|e5|arctic|mxbai|nomic/iu;
+
 const RESET = '\u001b[0m';
 const BOLD = '\u001b[1m';
 const GREEN = '\u001b[32m';
@@ -42,29 +50,67 @@ const YELLOW = '\u001b[33m';
 const RED = '\u001b[31m';
 const DIM = '\u001b[2m';
 
-let failures = 0;
+/** Returns remaining certificate validity in days, or `null` if unreadable. */
+export function getCertDaysRemaining(certPath, nowMs = Date.now()) {
+  if (!existsSync(certPath)) return null;
+  try {
+    const x509 = new X509Certificate(readFileSync(certPath));
+    const validToMs = Date.parse(x509.validTo);
+    if (Number.isNaN(validToMs)) return null;
+    return (validToMs - nowMs) / MS_PER_DAY;
+  } catch {
+    return null;
+  }
+}
 
-const ok = (message) => {
-  console.log(`  ${GREEN}✓${RESET} ${message}`);
-};
-const warn = (message) => {
-  console.log(`  ${YELLOW}!${RESET} ${message}`);
-};
-const fail = (message) => {
-  failures += 1;
-  console.log(`  ${RED}✗${RESET} ${message}`);
-};
-const step = (message) => {
-  console.log(`\n${BOLD}${message}${RESET}`);
-};
-const hint = (message) => {
-  console.log(`    ${DIM}${message}${RESET}`);
-};
+/**
+ * Verifies both OS CA trust + cert/key cryptographic match via
+ * `devCerts.verifyCertificates()` AND checks `X509Certificate.validTo` so an
+ * untrusted or soon-expiring (<7 days) certificate is caught and renewed.
+ */
+export function inspectDevCertificate(devCerts, certDir, nowMs = Date.now()) {
+  const certPath = join(certDir, 'localhost.crt');
+  const keyPath = join(certDir, 'localhost.key');
+  if (!existsSync(certPath) || !existsSync(keyPath)) {
+    return { valid: false, reason: 'missing', daysRemaining: null };
+  }
+  const daysRemaining = getCertDaysRemaining(certPath, nowMs);
+  if (daysRemaining === null || daysRemaining < MIN_CERT_DAYS_REMAINING) {
+    return { valid: false, reason: 'expiring', daysRemaining };
+  }
+  if (!devCerts || typeof devCerts.verifyCertificates !== 'function') {
+    return { valid: false, reason: 'unverified', daysRemaining };
+  }
+  try {
+    const trusted = Boolean(devCerts.verifyCertificates(certPath, keyPath));
+    return {
+      valid: trusted,
+      reason: trusted ? 'ok' : 'untrusted',
+      daysRemaining,
+    };
+  } catch {
+    return { valid: false, reason: 'untrusted', daysRemaining };
+  }
+}
+
+async function loadDevCerts() {
+  try {
+    const mod = await import('office-addin-dev-certs');
+    return mod.default ?? mod;
+  } catch {
+    return null;
+  }
+}
 
 /** Runs a command, returning stdout or null. Never throws. */
 function tryRun(command, args) {
-  const bin = isWindows && command === 'pnpm' ? 'pnpm.cmd' : command;
-  const result = spawnSync(bin, args, { encoding: 'utf8', shell: false });
+  const useCmd = isWindows && command === 'pnpm';
+  const result = useCmd
+    ? spawnSync('cmd.exe', ['/d', '/s', '/c', 'pnpm', ...args], {
+        encoding: 'utf8',
+        windowsHide: true,
+      })
+    : spawnSync(command, args, { encoding: 'utf8', shell: false, windowsHide: true });
   if (result.error !== undefined || result.status !== 0) return null;
   return (result.stdout ?? '').trim();
 }
@@ -73,135 +119,192 @@ function run(command) {
   execSync(command, { cwd: repoRoot, stdio: 'inherit' });
 }
 
-// ---------------------------------------------------------------------------
+async function main() {
+  let failures = 0;
 
-console.log(`\n${BOLD}GRETTA setup${RESET}`);
-console.log(`${DIM}Local-first writing assistance for Word. Nothing here contacts the internet`);
-console.log(`except your package manager.${RESET}`);
+  const ok = (message) => {
+    console.log(`  ${GREEN}✓${RESET} ${message}`);
+  };
+  const warn = (message) => {
+    console.log(`  ${YELLOW}!${RESET} ${message}`);
+  };
+  const fail = (message) => {
+    failures += 1;
+    console.log(`  ${RED}✗${RESET} ${message}`);
+  };
+  const step = (message) => {
+    console.log(`\n${BOLD}${message}${RESET}`);
+  };
+  const hint = (message) => {
+    console.log(`    ${DIM}${message}${RESET}`);
+  };
 
-step('1. Node');
-const [rawMajor = '0', rawMinor = '0'] = process.versions.node.split('.');
-const nodeMajor = Number.parseInt(rawMajor, 10);
-const nodeMinor = Number.parseInt(rawMinor, 10);
-if (nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 13)) {
-  ok(`Node ${process.versions.node}`);
-} else {
-  fail(`Node ${process.versions.node} is too old — GRETTA needs Node 22.13 or newer.`);
-  hint('Install Node from https://nodejs.org, or run this in Terminal: brew install node');
-}
+  console.log(`\n${BOLD}GRETTA setup${RESET}`);
+  console.log(`${DIM}Local-first writing assistance for Word. Nothing here contacts the internet`);
+  console.log(`except your package manager.${RESET}`);
 
-step('2. Package manager');
-const pnpmVersion = tryRun('pnpm', ['--version']);
-if (pnpmVersion !== null) {
-  ok(`pnpm ${pnpmVersion}`);
-} else {
-  warn(`pnpm is not installed. Installing ${pinnedPnpm} now via corepack.`);
-  try {
-    run(`corepack enable && corepack prepare ${pinnedPnpm} --activate`);
-    ok('pnpm installed');
-  } catch {
-    fail('Could not install pnpm automatically.');
-    hint('Run this in Terminal: npm install -g pnpm');
-  }
-}
-
-step('3. Dependencies');
-if (existsSync(join(repoRoot, 'node_modules', '.bin'))) {
-  ok('Already installed (re-run `pnpm install` if you changed package.json)');
-} else {
-  try {
-    run('pnpm install');
-    ok('Dependencies installed');
-  } catch {
-    fail('`pnpm install` failed.');
-    hint('If it failed building better-sqlite3, run this in Terminal: xcode-select --install');
-  }
-}
-
-step('4. HTTPS certificate');
-// Office requires the task pane over HTTPS, even in development.
-const certDir = join(homedir(), '.office-addin-dev-certs');
-if (existsSync(join(certDir, 'localhost.crt'))) {
-  ok('Development certificate already trusted');
-} else {
-  const trustPrompt = isMac
-    ? 'macOS will ask for your password.'
-    : 'your OS may prompt to trust the certificate.';
-  warn(`No development certificate found. Creating one — ${trustPrompt}`);
-  try {
-    run('pnpm certs:install');
-  } catch {
-    // Falls through to the existence check below, which is the real test.
-  }
-  // `office-addin-dev-certs` can exit 0 having failed to install the CA — it
-  // needs sudo and reports the refusal without a non-zero status. Checking for
-  // the file is the only honest verification.
-  if (existsSync(join(certDir, 'localhost.crt'))) {
-    ok('Certificate installed and trusted');
+  step('1. Node');
+  const [rawMajor = '0', rawMinor = '0'] = process.versions.node.split('.');
+  const nodeMajor = Number.parseInt(rawMajor, 10);
+  const nodeMinor = Number.parseInt(rawMinor, 10);
+  if (nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 13)) {
+    ok(`Node ${process.versions.node}`);
   } else {
-    fail('Certificate installation did not produce a certificate.');
-    hint('Run this in Terminal: pnpm certs:install — to see the full error.');
-    hint('It needs administrator rights to trust the certificate authority.');
+    fail(`Node ${process.versions.node} is too old — GRETTA needs Node 22.13 or newer.`);
+    hint('Install Node from https://nodejs.org, or run this in Terminal: brew install node');
   }
-}
 
-step('5. Ollama');
-const ollamaVersion = tryRun('ollama', ['--version']);
-if (ollamaVersion === null) {
-  fail('Ollama is not installed. GRETTA cannot generate anything without it.');
-  hint('Install Ollama from https://ollama.com, then run this in Terminal: ollama pull llama3.2');
-} else {
-  ok(ollamaVersion.replace(/^ollama version is /iu, 'Ollama '));
-
-  const models = tryRun('ollama', ['list']);
-  if (models === null) {
-    warn('Ollama is installed, but the server is not running.');
-    hint('Open the Ollama app or run this in Terminal: ollama serve');
+  step('2. Package manager');
+  const pnpmVersion = tryRun('pnpm', ['--version']);
+  if (pnpmVersion !== null) {
+    ok(`pnpm ${pnpmVersion}`);
   } else {
-    const lines = models
-      .split('\n')
-      .slice(1)
-      .filter((line) => line.trim() !== '');
-    if (lines.length === 0) {
-      warn('No models installed.');
-      hint('A text model is required — run this in Terminal: ollama pull llama3.2');
-      hint('An embedding model powers the knowledge base and literature ranking —');
-      hint('run this in Terminal: ollama pull nomic-embed-text');
+    warn(`pnpm is not installed. Installing ${pinnedPnpm} now via corepack.`);
+    try {
+      run(`corepack enable && corepack prepare ${pinnedPnpm} --activate`);
+      ok('pnpm installed');
+    } catch {
+      fail('Could not install pnpm automatically.');
+      hint('Run this in Terminal: npm install -g pnpm');
+    }
+  }
+
+  step('3. Dependencies');
+  if (existsSync(join(repoRoot, 'node_modules', '.bin'))) {
+    ok('Already installed (re-run `pnpm install` if you changed package.json)');
+  } else {
+    try {
+      run('pnpm install');
+      ok('Dependencies installed');
+    } catch {
+      fail('`pnpm install` failed.');
+      hint('If it failed building better-sqlite3, run this in Terminal: xcode-select --install');
+    }
+  }
+
+  step('4. HTTPS certificate');
+  // Office requires the task pane over HTTPS, even in development.
+  const certDir = join(homedir(), '.office-addin-dev-certs');
+  const devCerts = await loadDevCerts();
+  const initialCert = inspectDevCertificate(devCerts, certDir);
+  if (initialCert.valid) {
+    ok(
+      `Development certificate trusted (${String(Math.floor(initialCert.daysRemaining ?? 0))} days remaining)`,
+    );
+  } else {
+    const trustPrompt = isMac
+      ? 'macOS will ask for your password.'
+      : 'your OS may prompt to trust the certificate.';
+    if (initialCert.reason === 'expiring') {
+      warn(
+        `Development certificate is expired or expires in under ${String(MIN_CERT_DAYS_REMAINING)} days. Renewing for ${String(CERT_DAYS)} days — ${trustPrompt}`,
+      );
+      // Remove expiring certs first so `office-addin-dev-certs install` regenerates them.
+      if (devCerts !== null) {
+        try {
+          await devCerts.uninstallCaCertificate?.(false, false);
+        } catch {
+          // Ignore prior CA removal failures before fresh install.
+        }
+        try {
+          devCerts.deleteCertificateFiles?.(certDir);
+        } catch {
+          // Ignore file removal failures before fresh install.
+        }
+      }
+    } else if (initialCert.reason === 'untrusted') {
+      warn(
+        `Development certificate exists on disk but is not trusted by the OS. Installing trust — ${trustPrompt}`,
+      );
     } else {
-      ok(`${String(lines.length)} model${lines.length === 1 ? '' : 's'} installed`);
-      // The embedding model is easy to forget: without one, the knowledge base
-      // cannot index and literature results fall back to word overlap.
-      if (!/embed/iu.test(models)) {
-        warn('None of them looks like an embedding model.');
-        hint('Run this in Terminal: ollama pull nomic-embed-text');
+      warn(`No development certificate found. Creating one — ${trustPrompt}`);
+    }
+
+    try {
+      run(`pnpm exec office-addin-dev-certs install --days ${String(CERT_DAYS)}`);
+    } catch {
+      // Falls through to `inspectDevCertificate` below, which checks real OS trust + expiry.
+    }
+
+    const afterCert = inspectDevCertificate(await loadDevCerts(), certDir);
+    if (afterCert.valid) {
+      ok(
+        `Certificate installed and trusted (${String(Math.floor(afterCert.daysRemaining ?? CERT_DAYS))} days remaining)`,
+      );
+    } else {
+      fail('Certificate installation did not produce a trusted certificate.');
+      hint('Run this in Terminal: pnpm certs:install — to see the full error.');
+      hint('It needs administrator rights to trust the certificate authority.');
+    }
+  }
+
+  step('5. Ollama');
+  const ollamaVersion = tryRun('ollama', ['--version']);
+  if (ollamaVersion === null) {
+    fail('Ollama is not installed. GRETTA cannot generate anything without it.');
+    hint(
+      'Install Ollama from https://ollama.com, then run this in Terminal: ollama pull llama3.1:8b',
+    );
+  } else {
+    ok(ollamaVersion.replace(/^ollama version is /iu, 'Ollama '));
+
+    const models = tryRun('ollama', ['list']);
+    if (models === null) {
+      warn('Ollama is installed, but the server is not running.');
+      hint('Open the Ollama app or run this in Terminal: ollama serve');
+    } else {
+      const lines = models
+        .split('\n')
+        .slice(1)
+        .filter((line) => line.trim() !== '');
+      if (lines.length === 0) {
+        warn('No models installed.');
+        hint('A text model is required — run this in Terminal: ollama pull llama3.1:8b');
+        hint('An embedding model powers the knowledge base and literature ranking —');
+        hint('run this in Terminal: ollama pull nomic-embed-text');
+      } else {
+        ok(`${String(lines.length)} model${lines.length === 1 ? '' : 's'} installed`);
+        // The embedding model is easy to forget: without one, the knowledge base
+        // cannot index and literature results fall back to word overlap.
+        const modelNames = lines.map((line) => line.trim().split(/\s+/u)[0] ?? '');
+        if (!modelNames.some((name) => EMBEDDING_MODEL_RE.test(name))) {
+          warn('None of them looks like an embedding model.');
+          hint('Run this in Terminal: ollama pull nomic-embed-text');
+        }
       }
     }
   }
+
+  if (isMac) {
+    step('6. Mac-specific: the Ollama proxy');
+    console.log(`  Word for Mac runs the pane in WKWebView, which blocks an HTTPS page from`);
+    console.log(`  calling http://localhost. GRETTA ships a small HTTPS proxy for this, and`);
+    console.log(`  ${BOLD}pnpm start${RESET} starts it for you along with everything else.`);
+    ok('No action needed — GRETTA detects the proxy automatically on first connection.');
+  }
+
+  console.log(`\n${BOLD}${failures === 0 ? 'Ready.' : 'Setup incomplete.'}${RESET}`);
+  if (failures === 0) {
+    console.log(`\nNext: run this in Terminal: ${BOLD}pnpm start${RESET}`);
+    console.log(
+      `${DIM}Then open Word, restart it once when prompted, go to the Home tab, and find GRETTA under Add-ins.${RESET}`,
+    );
+    console.log(
+      `\n${DIM}Optional — keep GRETTA running quietly in the background at login (no open terminal window needed):${RESET}`,
+    );
+    console.log(`  ${BOLD}pnpm service:install${RESET}\n`);
+  } else {
+    const noun = failures === 1 ? 'thing above needs' : 'things above need';
+    console.log(
+      `\n${String(failures)} ${noun} attention. ` +
+        `Fix ${failures === 1 ? 'it' : 'them'} and run ${BOLD}pnpm setup${RESET} again.\n`,
+    );
+    process.exitCode = 1;
+  }
 }
 
-if (isMac) {
-  step('6. Mac-specific: the Ollama proxy');
-  console.log(`  Word for Mac runs the pane in WKWebView, which blocks an HTTPS page from`);
-  console.log(`  calling http://localhost. GRETTA ships a small HTTPS proxy for this, and`);
-  console.log(`  ${BOLD}pnpm dev:mac${RESET} starts it for you along with everything else.`);
-  ok('No action needed — GRETTA detects the proxy automatically on first connection.');
-}
-
-// ---------------------------------------------------------------------------
-
-console.log(`\n${BOLD}${failures === 0 ? 'Ready.' : 'Setup incomplete.'}${RESET}`);
-if (failures === 0) {
-  console.log(
-    `\nNext: run this in Terminal: ${BOLD}${isMac ? 'pnpm dev:mac' : 'pnpm dev'}${RESET}`,
-  );
-  console.log(
-    `${DIM}Then open Word, restart it once when prompted, go to the Home tab, and find GRETTA under Add-ins.${RESET}\n`,
-  );
-} else {
-  const noun = failures === 1 ? 'thing above needs' : 'things above need';
-  console.log(
-    `\n${String(failures)} ${noun} attention. ` +
-      `Fix ${failures === 1 ? 'it' : 'them'} and run ${BOLD}pnpm setup${RESET} again.\n`,
-  );
-  process.exitCode = 1;
+const isMain =
+  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  await main();
 }

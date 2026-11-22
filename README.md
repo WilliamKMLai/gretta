@@ -72,7 +72,7 @@ have seen and approved. Your document text is never transmitted.
 
 - **Node.js ≥ 22.13**
 - **pnpm** (`npm i -g pnpm`) — pnpm 11 requires Node 22.13+
-- **Ollama** running locally with at least one model pulled (`ollama pull llama3.1`)
+- **Ollama** running locally with at least one model pulled (`ollama pull llama3.1:8b`)
 - **Microsoft Word** — Windows, Mac, or word on the web (Microsoft 365)
 
 ## Quickstart
@@ -88,26 +88,21 @@ certificate Office requires, and checks that Ollama is running with both a text
 model and an embedding model. Anything it cannot do itself, it prints with the
 exact command to fix it. It is safe to re-run.
 
-If you would rather do it by hand:
+If you would rather do the individual steps by hand:
 
 ```bash
 pnpm install
-pnpm certs:install   # one-time: create + trust the localhost dev certificate
+pnpm certs:install   # one-time: create + trust the 365-day localhost dev certificate
 pnpm dev             # serves https://localhost:3000
 ```
 
-Then sideload `manifest/manifest.xml` into Word — platform-by-platform steps in [docs/SIDELOADING.md](docs/SIDELOADING.md) — and click **Open GRETTA** on the Home ribbon. Use the pane's **Ollama connection check** to confirm the pane can reach your daemon (see [Connecting to Ollama](#connecting-to-ollama) below, especially on a Mac).
-
-**On a Mac, skip the juggling** — one command sideloads the manifest and starts the dev server, the Ollama HTTPS proxy, and the knowledge-base companion together:
+**On Mac or Windows, skip the juggling** — one command sideloads the manifest with zero admin rights and starts the dev server, the knowledge-base companion, and (on macOS) the Ollama HTTPS proxy together:
 
 ```bash
-pnpm dev:mac         # then quit and reopen Word once
+pnpm start           # (alias: pnpm dev:mac) — then quit and reopen Word once
 ```
 
-Word for Mac runs the pane in WKWebView, which refuses to let an HTTPS page call
-`http://localhost`. `pnpm dev:mac` starts the bundled HTTPS proxy for this
-alongside everything else; set the Ollama URL in Settings to
-`https://localhost:11435` if the connection check cannot find your daemon.
+On Windows, `pnpm start` registers `manifest\manifest.xml` directly in your user profile (`HKCU\Software\Microsoft\Office\16.0\Wef\Developer` — no network folder sharing needed). On macOS, it copies the manifest to Word's `wef` folder and runs the bundled HTTPS proxy alongside Vite and the KB companion because Word for Mac's WKWebView blocks HTTPS pages from calling `http://localhost`; GRETTA auto-detects `https://localhost:11435` on first connection. Full platform details and fallbacks live in [docs/SIDELOADING.md](docs/SIDELOADING.md).
 
 To work on the UI without Word at all:
 
@@ -117,50 +112,34 @@ pnpm dev:web         # plain http://localhost:3000/taskpane.html, Office mocked
 
 ## Day-to-day usage
 
-The Quickstart above is a one-time setup. This section is about the next morning, and every
-morning after — what has to happen before GRETTA will actually work.
-
-GRETTA isn't a regular installed app yet — it's a **dev build**, which means it doesn't run in
-the background on its own the way, say, a menu-bar app does. Two things have to be running
-whenever you want to use it, and Word itself needs one small check.
+The Quickstart above is a one-time setup. Once sideloaded, two local pieces power GRETTA whenever you write in Word:
 
 **1. Ollama has to be running.**
-If you installed the Ollama app, it normally starts on its own and sits quietly in your menu
-bar — look for its icon. If it's not there, open the Ollama app once and leave it running.
-(If you start Ollama by typing `ollama serve` into a terminal instead, that terminal has to
-stay open too.)
+If you installed the Ollama app, it normally starts on its own and sits quietly in your menu bar or system tray. If it's not running, open the Ollama app once (or run `ollama serve`).
 
-**2. A terminal running GRETTA's dev server has to stay open.**
-This is the step that's easy to miss. Each time you want to use GRETTA:
+**2. GRETTA's local server has to be running — pick whichever mode fits you:**
 
-- Open Terminal.
-- Go to the GRETTA folder — wherever you cloned or downloaded it, for example:
+- **Set once and forget (recommended for daily writing):** install the lightweight user-level login daemon so GRETTA starts automatically in the background whenever you sign in — no Terminal window to open or keep alive, and ~200 MB less RAM than running Vite's dev server all day:
+  ```bash
+  pnpm service:install     # macOS LaunchAgent or hidden Windows logon task
+  pnpm service:status      # check status and log path anytime
+  ```
+- **Run on demand in a terminal (great while editing GRETTA's source code):**
   ```bash
   cd ~/gretta
+  pnpm start               # keep this terminal open while using GRETTA
   ```
-- Start it:
-  ```bash
-  pnpm dev:mac
-  ```
-  (Not on a Mac? Use `pnpm dev` instead — see [Scripts](#scripts) further down.)
-- Leave that terminal window open in the background for as long as you're using GRETTA.
-  Closing it — or your computer sleeping in a way that kills the process — stops GRETTA from
-  working. The symptom is a blank pane in Word, or a connection check that fails, with nothing
-  in Word itself explaining why.
+  Closing that terminal stops the on-demand server (producing a blank pane in Word until started again).
 
 **3. Open Word and click GRETTA — no restart needed.**
-Quitting and reopening Word is only required the very first time you sideload the add-in, or
-after the manifest changes. On a normal day, just open Word and go to
-**Home → Add-ins → GRETTA**; it's already there from the first sideload.
+Quitting and reopening Word is only required the very first time you sideload the add-in, or after `manifest/manifest.xml` changes. On a normal day, just open Word and go to **Home → Add-ins → GRETTA**.
 
-**If the pane looks broken:** check step 2 first — the dev server terminal not running is the
-single most common cause of a blank pane or a failed connection check. Then check step 1,
-that Ollama is running.
+**If the pane looks broken:** check step 2 first (`pnpm service:status`, or make sure `pnpm start` is running), then check step 1 (that Ollama is running).
 
 ## Uninstalling
 
-- **Windows:** delete the manifest from the shared folder and/or remove the catalog from Trusted Add-in Catalogs; restart Word.
-- **Mac:** delete the manifest from Word's `wef` folder; restart Word.
+- **Mac or Windows:** run `pnpm uninstall:addin` (and `pnpm service:uninstall` if you enabled the background login service), then restart Word.
+- **Windows (shared-folder fallback):** delete the manifest from the shared folder and/or remove the catalog from Trusted Add-in Catalogs; restart Word.
 - **Web:** uploaded add-ins only last for the session — just reload.
 
 Full steps and troubleshooting: [docs/SIDELOADING.md](docs/SIDELOADING.md#uninstalling).
@@ -234,26 +213,29 @@ deeper; not necessary just to use it.
 
 ## Scripts
 
-| Script                              | Purpose                                                                         |
-| ----------------------------------- | ------------------------------------------------------------------------------- |
-| `pnpm setup`                        | First-run checks: Node, pnpm, dependencies, certificate, Ollama models          |
-| `pnpm dev`                          | HTTPS dev server on port 3000 (what Word loads)                                 |
-| `pnpm dev:web`                      | HTTP dev server in browser mode (`VITE_OFFICE_MOCK=1`)                          |
-| `pnpm dev:mac`                      | **Mac one-command loader:** sideload + dev + proxy + kb together                |
-| `pnpm build`                        | Production build → `dist/` (taskpane + commands entries)                        |
-| `pnpm typecheck`                    | `tsc --noEmit` across the app and node TS projects                              |
-| `pnpm lint`                         | ESLint: strict type-checked rules + architecture boundaries                     |
-| `pnpm test` / `pnpm test:watch`     | Vitest (jsdom) unit/component tests                                             |
-| `pnpm test:kb-native`               | Vitest suite for better-sqlite3 knowledge-base storage and schema migrations    |
-| `pnpm e2e`                          | Playwright smoke tests against browser dev mode¹                                |
-| `pnpm smoke:boot`                   | Executes the built production bundle in jsdom to verify shell startup           |
-| `pnpm smoke:lit`                    | Live scholarly API smoke checks (opt-in; requires internet access)              |
-| `pnpm format` / `pnpm format:check` | Prettier                                                                        |
-| `pnpm validate:manifest`            | Validates `manifest/manifest.xml` (calls Microsoft's validator; needs internet) |
-| `pnpm proxy`                        | HTTPS → Ollama loopback proxy for Word for Mac (see below)                      |
-| `pnpm kb`                           | Local knowledge-base companion on port 11436 (RAG indexing and retrieval)       |
-| `pnpm certs:install`                | Create + trust the localhost dev certificate                                    |
-| `pnpm check`                        | Full quality gate: typecheck + lint + format + test + build                     |
+| Script                                          | Purpose                                                                         |
+| ----------------------------------------------- | ------------------------------------------------------------------------------- |
+| `pnpm setup`                                    | First-run checks: Node, pnpm, dependencies, 365-day certificate, Ollama models  |
+| `pnpm start`                                    | **One-command launcher (Mac & Windows):** sideload + dev + (Mac proxy) + kb     |
+| `pnpm dev:mac`                                  | Alias for `pnpm start`                                                          |
+| `pnpm uninstall:addin`                          | Remove sideloaded manifest registration on Mac (`wef`) or Windows (registry)    |
+| `pnpm service:install` / `uninstall` / `status` | Install, remove, or inspect the user-level background login daemon              |
+| `pnpm dev`                                      | HTTPS Vite dev server on port 3000 (what Word loads)                            |
+| `pnpm dev:web`                                  | HTTP dev server in browser mode (`VITE_OFFICE_MOCK=1`)                          |
+| `pnpm build`                                    | Production build → `dist/` (taskpane + commands entries)                        |
+| `pnpm typecheck`                                | `tsc --noEmit` across the app and node TS projects                              |
+| `pnpm lint`                                     | ESLint: strict type-checked rules + architecture boundaries                     |
+| `pnpm test` / `pnpm test:watch`                 | Vitest unit/component tests                                                     |
+| `pnpm test:kb-native`                           | Native SQLite storage and schema migration tests                                |
+| `pnpm e2e`                                      | Playwright smoke tests against browser dev mode¹                                |
+| `pnpm smoke:boot`                               | Executes the built production bundle in jsdom to verify shell startup           |
+| `pnpm smoke:lit`                                | Live scholarly API smoke checks (opt-in; requires internet access)              |
+| `pnpm format` / `pnpm format:check`             | Prettier                                                                        |
+| `pnpm validate:manifest`                        | Validates `manifest/manifest.xml` (calls Microsoft's validator; needs internet) |
+| `pnpm proxy`                                    | HTTPS → Ollama loopback proxy for Word for Mac (see above)                      |
+| `pnpm kb` / `pnpm kb:dev`                       | Local knowledge-base companion on port 11436 (`kb:dev` adds `--watch`)          |
+| `pnpm certs:install`                            | Create + trust the 365-day localhost dev certificate                            |
+| `pnpm check`                                    | Full quality gate: typecheck + lint + format + test + build                     |
 
 ¹ First run needs `pnpm exec playwright install chromium` (downloads a browser).
 
@@ -272,7 +254,7 @@ runs every gate. All gates pass on a clean checkout; `validate:manifest` and `e2
 ```
 manifest/         Office add-in XML manifest (WordApi 1.3 baseline)
 public/assets/    Ribbon + store icons
-scripts/          setup.mjs · dev-mac.mjs · ollama-https-proxy.mjs · boot-smoke.mjs
+scripts/          setup.mjs · start.mjs · serve-local.mjs · service.mjs · ollama-https-proxy.mjs · boot-smoke.mjs
   kb/             Local knowledge-base companion (SQLite index, PDF/DOCX/LaTeX/figure pipeline)
 src/
   app/            Shell, providers, composition root, views

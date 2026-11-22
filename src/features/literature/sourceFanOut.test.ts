@@ -10,7 +10,7 @@
  * intermittently and looks like nothing at all.
  */
 import { approveQuery } from '../../services/literature';
-import type { ApprovedQuery, LiteratureClientConfig } from '../../services/literature';
+import type { ApprovedQuery } from '../../services/literature';
 import type { LiteratureRecord } from '../../types/literature';
 import { buildSourceDescriptors, failureMessage, fanOut } from './sourceFanOut';
 
@@ -47,7 +47,6 @@ function approved(text: string): ApprovedQuery {
   return approval.query;
 }
 
-const shared: LiteratureClientConfig = { contactEmail: '', apiKey: '' };
 const allSources = { pubmed: true, biorxiv: true, medrxiv: true, openalex: true };
 
 describe('fanOut', () => {
@@ -144,7 +143,6 @@ describe('buildSourceDescriptors', () => {
     const descriptors = buildSourceDescriptors(
       approved('boltzgen'),
       { litSources: allSources, litResultsPerSource: 20 },
-      shared,
       null,
       new AbortController().signal,
     );
@@ -164,7 +162,6 @@ describe('buildSourceDescriptors', () => {
         litSources: { pubmed: false, biorxiv: false, medrxiv: true, openalex: true },
         litResultsPerSource: 20,
       },
-      shared,
       null,
       new AbortController().signal,
     );
@@ -180,7 +177,6 @@ describe('buildSourceDescriptors', () => {
           litSources: { pubmed: false, biorxiv: false, medrxiv: false, openalex: false },
           litResultsPerSource: 20,
         },
-        shared,
         null,
         new AbortController().signal,
       ),
@@ -194,7 +190,6 @@ describe('buildSourceDescriptors', () => {
     buildSourceDescriptors(
       approved('boltzgen'),
       { litSources: allSources, litResultsPerSource: 20 },
-      shared,
       null,
       new AbortController().signal,
     );

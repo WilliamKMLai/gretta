@@ -101,7 +101,7 @@ export function LiteratureSection({ form, setAndCommit }: UseSettingsFormResult)
 
   return (
     <div className={styles.section}>
-      <Subtitle2>Literature search</Subtitle2>
+      <Subtitle2 as="h3">Literature search</Subtitle2>
       <Field
         label="Literature search"
         hint="Off by default. Nothing reaches the internet until you turn on a source below."

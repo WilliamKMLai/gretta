@@ -11,17 +11,37 @@
  * changing it here is not surprised later.
  */
 import type { ReactElement } from 'react';
-import { Field, Select, Subtitle2, Switch, makeStyles, tokens } from '@fluentui/react-components';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  Field,
+  Input,
+  Select,
+  Subtitle2,
+  Switch,
+  makeStyles,
+  tokens,
+} from '@fluentui/react-components';
+import { kbKeys } from '../../../hooks/useKbQueries';
 import { useModels } from '../../../hooks/useOllamaQueries';
+import { useSettingsStore } from '../settings.store';
 import type { UseSettingsFormResult } from '../useSettingsForm';
 
 const useStyles = makeStyles({
   section: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
 });
 
-export function KnowledgeBaseSection({ form, setAndCommit }: UseSettingsFormResult): ReactElement {
+export function KnowledgeBaseSection({
+  form,
+  commit,
+  setAndCommit,
+}: UseSettingsFormResult): ReactElement {
   const styles = useStyles();
-  const { watch } = form;
+  const queryClient = useQueryClient();
+  const {
+    formState: { errors },
+    setValue,
+    watch,
+  } = form;
   const models = useModels();
   const installed = models.data ?? [];
   const embeddingModel = watch('defaultEmbeddingModel');
@@ -37,21 +57,50 @@ export function KnowledgeBaseSection({ form, setAndCommit }: UseSettingsFormResu
     !models.isLoading &&
     !installed.some((model) => model.name === embeddingModel);
 
+  const commitKbUrl = (): void => {
+    const previous = useSettingsStore.getState().kbUrl;
+    commit('kbUrl');
+    if (useSettingsStore.getState().kbUrl !== previous) {
+      void queryClient.invalidateQueries({ queryKey: kbKeys.health });
+      void queryClient.invalidateQueries({ queryKey: kbKeys.collections });
+    }
+  };
+
   return (
     <div className={styles.section}>
-      <Subtitle2>Knowledge base</Subtitle2>
+      <Subtitle2 as="h3">Knowledge base</Subtitle2>
       <Field
         label="Knowledge base"
         hint="Lets GRETTA draw on your own documents. Off by default; needs the local companion running (`pnpm kb`)."
       >
         <Switch
-          checked={watch('kbEnabled')}
-          label={watch('kbEnabled') ? 'On' : 'Off'}
+          checked={kbEnabled}
+          label={kbEnabled ? 'On' : 'Off'}
           onChange={(_, data) => {
             setAndCommit('kbEnabled', data.checked);
           }}
         />
       </Field>
+
+      {!kbEnabled ? null : (
+        <Field
+          label="Companion URL"
+          required
+          validationMessage={errors.kbUrl?.message ?? null}
+          hint="Default https://localhost:11436 (`pnpm kb`). Use http://localhost:11436 when running with GRETTA_KB_INSECURE=1."
+        >
+          <Input
+            value={watch('kbUrl')}
+            onChange={(_, data) => {
+              setValue('kbUrl', data.value, { shouldValidate: true });
+            }}
+            onBlur={commitKbUrl}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') commitKbUrl();
+            }}
+          />
+        </Field>
+      )}
 
       {/*
        * The knowledge-base-specific controls below this point still hide
@@ -62,33 +111,31 @@ export function KnowledgeBaseSection({ form, setAndCommit }: UseSettingsFormResu
        * depend on it.
        */}
       {!showEmbeddingModel ? null : (
-        <>
-          <Field
-            label="Embedding model"
-            hint={
-              missingEmbedSelection
-                ? `${embeddingModel} is not installed on this server — pull it or pick another.`
-                : 'Used by the knowledge base and by literature ranking. Must be an embedding model (e.g. nomic-embed-text, mxbai-embed-large), not a chat model. Changing it here does not touch existing collections.'
-            }
+        <Field
+          label="Embedding model"
+          hint={
+            missingEmbedSelection
+              ? `${embeddingModel} is not installed on this server — pull it or pick another.`
+              : 'Used by the knowledge base and by literature ranking. Must be an embedding model (e.g. nomic-embed-text, mxbai-embed-large), not a chat model. Changing it here does not touch existing collections.'
+          }
+        >
+          <Select
+            value={embeddingModel}
+            disabled={models.isLoading}
+            onChange={(_, data) => {
+              setAndCommit('defaultEmbeddingModel', data.value);
+            }}
           >
-            <Select
-              value={embeddingModel}
-              disabled={models.isLoading}
-              onChange={(_, data) => {
-                setAndCommit('defaultEmbeddingModel', data.value);
-              }}
-            >
-              {missingEmbedSelection && (
-                <option value={embeddingModel}>{embeddingModel} (not installed)</option>
-              )}
-              {installed.map((model) => (
-                <option key={model.name} value={model.name}>
-                  {model.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </>
+            {missingEmbedSelection && (
+              <option value={embeddingModel}>{embeddingModel} (not installed)</option>
+            )}
+            {installed.map((model) => (
+              <option key={model.name} value={model.name}>
+                {model.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
       )}
     </div>
   );

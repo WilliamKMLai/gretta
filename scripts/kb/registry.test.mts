@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { QueryDefaults, RetrievedChunk } from '../../src/types/knowledgebase';
-import { CollectionRegistry } from './registry.mts';
+import { CollectionRegistry, OLLAMA_RECOVERY_INTERVAL_MS } from './registry.mts';
 import type { CollectionIndexer } from './index-store.mts';
 import type { ChunkRow, CollectionRow, SqliteStore } from './store.sqlite.mts';
 
@@ -308,5 +311,116 @@ describe('CollectionRegistry lifecycle cancellation', () => {
 
     expect(store.counts).not.toHaveBeenCalled();
     expect(store.getCollection).not.toHaveBeenCalled();
+  });
+});
+
+describe('CollectionRegistry ollama-unreachable auto-recovery', () => {
+  let dir: string | undefined;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+    dir = undefined;
+  });
+
+  it('polls /api/version every 15s while paused in ollama-unreachable, resumes reindex on recovery, and stops polling once recovered or closed', async () => {
+    vi.useFakeTimers();
+    dir = mkdtempSync(join(tmpdir(), 'kb-reg-recovery-'));
+    writeFileSync(join(dir, 'paper.txt'), 'Recovery test content.');
+
+    let ollamaOnline = false;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : '';
+      if (!ollamaOnline) {
+        return Promise.reject(new TypeError('fetch failed'));
+      }
+      if (url.endsWith('/api/version')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ version: '0.6.2' }),
+        } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ embeddings: [[1, 0]] }),
+      } as Response);
+    });
+
+    const store = createFakeStore([
+      {
+        id: 'a',
+        name: 'A',
+        folders: [dir],
+        embeddingModel: 'nomic-embed-text:latest',
+        indexFigures: false,
+        lastIndexedAt: null,
+      },
+    ]);
+    const registry = new CollectionRegistry(
+      asStore(store),
+      DEFAULTS,
+      'http://127.0.0.1:11434/',
+      false,
+    );
+    const indexer = registry.get('a');
+    if (indexer === null) throw new Error('missing indexer');
+
+    await indexer.reindex();
+    expect(indexer.currentPhase).toBe('ollama-unreachable');
+
+    // First 15s tick while Ollama is still offline: probes /api/version, stays paused.
+    await vi.advanceTimersByTimeAsync(OLLAMA_RECOVERY_INTERVAL_MS);
+    expect(fetchSpy).toHaveBeenCalledWith('http://127.0.0.1:11434/api/version', expect.anything());
+    expect(indexer.currentPhase).toBe('ollama-unreachable');
+
+    // Ollama comes online: next 15s tick triggers reindex() and transitions to ready.
+    ollamaOnline = true;
+    await vi.advanceTimersByTimeAsync(OLLAMA_RECOVERY_INTERVAL_MS);
+    await vi.waitFor(() => {
+      expect(indexer.currentPhase).toBe('ready');
+    });
+    expect(store.replaceFile).toHaveBeenCalled();
+
+    // Once recovered, no further /api/version polls occur.
+    const callsAfterRecovery = fetchSpy.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(OLLAMA_RECOVERY_INTERVAL_MS * 3);
+    expect(fetchSpy.mock.calls.length).toBe(callsAfterRecovery);
+
+    registry.closeAll();
+  });
+
+  it('clears the recovery timer in closeAll()', async () => {
+    vi.useFakeTimers();
+    dir = mkdtempSync(join(tmpdir(), 'kb-reg-close-'));
+    writeFileSync(join(dir, 'paper.txt'), 'Close test content.');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed'));
+
+    const store = createFakeStore([
+      {
+        id: 'a',
+        name: 'A',
+        folders: [dir],
+        embeddingModel: 'nomic-embed-text:latest',
+        indexFigures: false,
+        lastIndexedAt: null,
+      },
+    ]);
+    const registry = new CollectionRegistry(
+      asStore(store),
+      DEFAULTS,
+      'http://127.0.0.1:11434',
+      false,
+    );
+    const indexer = registry.get('a');
+    if (indexer === null) throw new Error('missing indexer');
+
+    await indexer.reindex();
+    expect(indexer.currentPhase).toBe('ollama-unreachable');
+
+    registry.closeAll();
+    const callsAtClose = fetchSpy.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(OLLAMA_RECOVERY_INTERVAL_MS * 3);
+    expect(fetchSpy.mock.calls.length).toBe(callsAtClose);
   });
 });
