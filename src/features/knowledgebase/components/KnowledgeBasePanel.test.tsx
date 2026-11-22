@@ -379,4 +379,51 @@ describe('KnowledgeBasePanel', () => {
       expect(toastSpies.error).toHaveBeenCalledWith('SQLite locked');
     });
   });
+
+  it('offers inline 1-click download of the configured embedding model when missing from Ollama', async () => {
+    const user = userEvent.setup();
+    useSettingsStore.setState({
+      kbEnabled: true,
+      defaultEmbeddingModel: 'nomic-embed-text:latest',
+    });
+    let installedNames: string[] = ['llama3.1:8b'];
+    const pullModel = vi.fn(async function* () {
+      await Promise.resolve();
+      installedNames = ['llama3.1:8b', 'nomic-embed-text:latest'];
+      yield { status: 'success' };
+    });
+    setServices({
+      ollama: {
+        health: () => Promise.resolve({ version: '0.6.0' }),
+        listModels: () =>
+          Promise.resolve(
+            installedNames.map((name) => ({
+              name,
+              size: 1,
+              modifiedAt: '',
+              parameterSize: null,
+              quantization: null,
+            })),
+          ),
+        pullModel,
+      } as unknown as OllamaClient,
+    });
+
+    render(wrap(<KnowledgeBasePanel />));
+
+    const downloadBtn = await screen.findByRole('button', {
+      name: 'Download nomic-embed-text:latest (~274 MB)',
+    });
+    expect(
+      screen.getByText(/Downloads model weights from ollama\.com via your local Ollama/i),
+    ).toBeInTheDocument();
+
+    await user.click(downloadBtn);
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: /Download nomic-embed-text/ }),
+      ).not.toBeInTheDocument();
+    });
+    expect(pullModel).toHaveBeenCalledWith('nomic-embed-text:latest', expect.any(AbortSignal));
+  });
 });

@@ -27,11 +27,32 @@ import {
 } from '@fluentui/react-components';
 import { PlugConnectedRegular } from '@fluentui/react-icons';
 import { getServices } from '../../../app/services';
+import { ModelPullControl } from '../../../components/ModelPullControl';
+import { useModelPull } from '../../../hooks/useModelPull';
+import { ollamaKeys, useModels } from '../../../hooks/useOllamaQueries';
 import type { HostInfo } from '../../../services/office';
 import { describeOllamaError } from '../../../types/errors';
-import { ollamaKeys, useModels } from '../../../hooks/useOllamaQueries';
 import type { UseSettingsFormResult } from '../useSettingsForm';
 import { VisionModelField } from './VisionModelField';
+
+const RECOMMENDED_CHAT_MODEL = 'llama3.1:8b';
+const RECOMMENDED_CHAT_MODEL_SIZE = '~4.7 GB';
+
+const EMBEDDING_HINTS = [
+  'embed',
+  'bge',
+  'gte-',
+  'e5-',
+  'minilm',
+  'nomic',
+  'mxbai',
+  'snowflake-arctic',
+] as const;
+
+function looksLikeEmbeddingModel(name: string): boolean {
+  const lower = name.toLowerCase();
+  return EMBEDDING_HINTS.some((hint) => lower.includes(hint));
+}
 
 type TestState =
   | { status: 'idle' }
@@ -68,8 +89,14 @@ export function ConnectionSection({
 
   const selectedModel = watch('defaultModel');
   const installed = models.data ?? [];
+  const hasChatModels = installed.some((model) => !looksLikeEmbeddingModel(model.name));
   // A model that was pulled away still shows, so the setting never looks empty.
   const missingSelection = selectedModel !== '' && !installed.some((m) => m.name === selectedModel);
+  const pullChatModel = useModelPull(RECOMMENDED_CHAT_MODEL, {
+    onSuccess: (pulled) => {
+      setAndCommit('defaultModel', pulled);
+    },
+  });
   const runTest = async (): Promise<void> => {
     setTest({ status: 'testing' });
     try {
@@ -140,6 +167,20 @@ export function ConnectionSection({
           ))}
         </Select>
       </Field>
+      {models.isSuccess && !hasChatModels ? (
+        <ModelPullControl
+          modelName={RECOMMENDED_CHAT_MODEL}
+          sizeHint={RECOMMENDED_CHAT_MODEL_SIZE}
+          isPulling={pullChatModel.isPulling}
+          status={pullChatModel.status}
+          completed={pullChatModel.completed}
+          total={pullChatModel.total}
+          fraction={pullChatModel.fraction}
+          error={pullChatModel.error}
+          onStart={pullChatModel.startPull}
+          onCancel={pullChatModel.cancelPull}
+        />
+      ) : null}
 
       <VisionModelField form={form} setAndCommit={setAndCommit} />
 

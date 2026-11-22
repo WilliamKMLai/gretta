@@ -25,6 +25,9 @@ const stubClient = (): OllamaClient => ({
   generate: () => {
     throw new Error('unused');
   },
+  pullModel: () => {
+    throw new Error('unused');
+  },
 });
 
 const initialUi = useUiStore.getState();

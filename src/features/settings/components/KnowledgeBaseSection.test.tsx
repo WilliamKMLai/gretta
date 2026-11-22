@@ -1,18 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { resetServices, setServices } from '../../../app/services';
 import { kbKeys } from '../../../hooks/useKbQueries';
-import type { OllamaClient } from '../../../services/ollama';
+import type { OllamaClient, OllamaModel } from '../../../services/ollama';
 import { DEFAULT_SETTINGS, useSettingsStore } from '../settings.store';
 import { useSettingsForm } from '../useSettingsForm';
 import { KnowledgeBaseSection } from './KnowledgeBaseSection';
 
 const initialSettings = useSettingsStore.getState();
 
-function stubOllama(): OllamaClient {
+function stubOllama(overrides: Partial<OllamaClient> = {}): OllamaClient {
   return {
     health: () => Promise.resolve({ version: '0.6.0' }),
     listModels: () => Promise.resolve([]),
@@ -28,6 +28,11 @@ function stubOllama(): OllamaClient {
     generate: () => {
       throw new Error('unused');
     },
+    pullModel: async function* () {
+      await Promise.resolve();
+      yield { status: 'success' };
+    },
+    ...overrides,
   };
 }
 
@@ -110,5 +115,54 @@ describe('KnowledgeBaseSection', () => {
     expect(await screen.findByText(/full URL including http/)).toBeInTheDocument();
     expect(useSettingsStore.getState().kbUrl).toBe(DEFAULT_SETTINGS.kbUrl);
     expect(invalidateSpy).not.toHaveBeenCalled();
+  });
+
+  it('offers inline 1-click download when KB is enabled and the embedding model is missing', async () => {
+    const user = userEvent.setup();
+    useSettingsStore.setState({ kbEnabled: true });
+    let installed: OllamaModel[] = [];
+    const pullModel = vi.fn(async function* () {
+      await Promise.resolve();
+      installed = [
+        {
+          name: 'nomic-embed-text:latest',
+          size: 274_000_000,
+          modifiedAt: '2026-07-01T00:00:00Z',
+          parameterSize: '137M',
+          quantization: 'F16',
+        },
+      ];
+      yield { status: 'success' };
+    });
+    setServices({
+      ollama: stubOllama({
+        listModels: () => Promise.resolve(installed),
+        pullModel,
+      }),
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <QueryClientProvider client={queryClient}>
+          <SectionHarness />
+        </QueryClientProvider>
+      </FluentProvider>,
+    );
+
+    const downloadBtn = await screen.findByRole('button', {
+      name: 'Download nomic-embed-text:latest (~274 MB)',
+    });
+    expect(
+      screen.getByText(/Downloads model weights from ollama\.com via your local Ollama/i),
+    ).toBeInTheDocument();
+
+    await user.click(downloadBtn);
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: /Download nomic-embed-text/ }),
+      ).not.toBeInTheDocument();
+    });
+    expect(pullModel).toHaveBeenCalledWith('nomic-embed-text:latest', expect.any(AbortSignal));
   });
 });

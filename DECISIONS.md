@@ -1789,6 +1789,33 @@ the user is deliberately asking to revisit a known past result rather than askin
 one. A press of Search now means what it says regardless of what the cache holds; a click on
 a specific past search still means "show me that again, fast."
 
+### ADR-028 amendment — User-initiated model downloads via local Ollama (`POST /api/pull`)
+
+**Status:** Accepted (2026-11-22)
+
+Missing models previously stranded users inside the task pane with a terminal instruction
+(`ollama pull …`) across four surfaces: the header model picker, Connection settings, Knowledge
+base embedding settings and panel, and the Vision model picker. Adding 1-click in-pane model
+downloads via `POST /api/pull` introduces an indirect outbound network action that belongs under
+this ADR's disclosure rules.
+
+_What contacts the network, and what is sent._ GRETTA itself still never contacts external
+model registries directly from the task-pane webview or the knowledge-base companion; the pane
+sends `POST /api/pull` (`{ model, stream: true }`) solely to the user's configured local Ollama
+daemon (`http://127.0.0.1:11434` or the loopback HTTPS proxy on `:11435`). Acting on that
+request, the local Ollama daemon downloads model weights over HTTPS from `ollama.com` /
+`registry.ollama.ai`. The only datum GRETTA transmits to Ollama is the explicit model tag string
+(e.g. `llama3.1:8b`, `nomic-embed-text:latest`, `llava:7b`). GRETTA never transmits document
+text, excerpts, prompts, or telemetry, and **never pulls models automatically** on startup,
+settings change, collection creation, or generation.
+
+_Point-of-action disclosure and cancellation._ Every in-pane download button (`ModelPullControl`)
+states the approximate download size when known and discloses right on the control that clicking
+it _"Downloads model weights from ollama.com via your local Ollama."_ Progress streams live over
+NDJSON with no short request timeout (multi-gigabyte pulls legitimately run for minutes),
+surfaces mid-stream daemon errors (`{ "error": "…" }`) as retryable failures, and aborts the
+HTTP stream cleanly when the user clicks Cancel or unmounts the view.
+
 ## ADR-029 — Rank relevance locally, show credibility, never score a paper
 
 **Status:** Accepted (Phase 15, 2026-07-25)

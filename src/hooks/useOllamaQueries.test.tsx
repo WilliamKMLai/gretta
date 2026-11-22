@@ -33,6 +33,9 @@ const stubClient = (overrides: Partial<OllamaClient> = {}): OllamaClient => ({
   generate: () => {
     throw new Error('unused in this test');
   },
+  pullModel: () => {
+    throw new Error('unused in this test');
+  },
   ...overrides,
 });
 

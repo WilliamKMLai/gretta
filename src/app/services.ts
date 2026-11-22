@@ -139,6 +139,7 @@ export function createSettingsBoundOllamaClient(
     embed: (model, input, signal) => client().embed(model, input, signal),
     chat: (request, signal) => client().chat(request, signal),
     generate: (request, signal) => client().generate(request, signal),
+    pullModel: (name, signal) => client().pullModel(name, signal),
   };
 }
 

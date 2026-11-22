@@ -29,6 +29,9 @@ const stubClient = (health: OllamaClient['health']): OllamaClient => ({
   generate: () => {
     throw new Error('unused');
   },
+  pullModel: () => {
+    throw new Error('unused');
+  },
 });
 
 function wrap(children: ReactNode): ReactElement {

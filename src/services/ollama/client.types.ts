@@ -96,6 +96,18 @@ export type StreamEvent =
   { type: 'token'; content: string } | { type: 'done'; stats: GenerationStats };
 
 /**
+ * One progress event from `POST /api/pull` (ADR-028 amendment).
+ * `total` and `completed` are byte counts present during layer downloads and
+ * omitted on status-only phases (`pulling manifest`, `verifying sha256 digest`, `success`).
+ */
+export interface PullProgressEvent {
+  status: string;
+  digest?: string;
+  total?: number;
+  completed?: number;
+}
+
+/**
  * Isolated Ollama API client.
  *
  * Cancellation contract: abort the passed `AbortSignal`. Closing the HTTP
@@ -133,4 +145,11 @@ export interface OllamaClient {
 
   /** `POST /api/generate` — single-prompt completion as an event stream. */
   generate(request: GenerateRequest, signal: AbortSignal): AsyncIterable<StreamEvent>;
+
+  /**
+   * `POST /api/pull` — streams model weight download progress via local Ollama
+   * (ADR-028 amendment). Runs with no short per-request timeout; aborting
+   * `signal` cancels the stream cleanly.
+   */
+  pullModel(name: string, signal?: AbortSignal): AsyncIterable<PullProgressEvent>;
 }

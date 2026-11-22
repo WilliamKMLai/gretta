@@ -7,7 +7,10 @@
  */
 import { z } from 'zod';
 import type { GenerationStats } from '../../types/domain';
-import type { OllamaModel, OllamaModelDetails } from './client.types';
+import { OllamaError } from '../../types/errors';
+import type { OllamaModel, OllamaModelDetails, PullProgressEvent } from './client.types';
+
+export type { PullProgressEvent } from './client.types';
 
 /** `GET /api/version` */
 const VersionSchema = z.object({ version: z.string() });
@@ -174,6 +177,36 @@ export function tryParseErrorBody(text: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * One `POST /api/pull` NDJSON line. Ollama can emit `{ "error": "..." }`
+ * mid-stream after an initial HTTP 200 (e.g. unknown model tag or disk full),
+ * so `error` is accepted alongside progress fields and converted to a typed
+ * `OllamaError('http', chunk.error)` in `parsePullChunk`.
+ */
+export const PullChunkSchema = z
+  .object({
+    status: z.string().optional(),
+    digest: z.string().optional(),
+    total: z.number().optional(),
+    completed: z.number().optional(),
+    error: z.string().optional(),
+  })
+  .refine((chunk) => chunk.status !== undefined || chunk.error !== undefined, {
+    message: 'Pull chunk must include status or error.',
+  });
+
+export function parsePullChunk(json: unknown): PullProgressEvent {
+  const chunk = PullChunkSchema.parse(json);
+  if (chunk.error !== undefined) {
+    throw new OllamaError('http', chunk.error);
+  }
+  const event: PullProgressEvent = { status: chunk.status ?? '' };
+  if (chunk.digest !== undefined) event.digest = chunk.digest;
+  if (chunk.total !== undefined) event.total = chunk.total;
+  if (chunk.completed !== undefined) event.completed = chunk.completed;
+  return event;
 }
 
 export function parseEmbeddings(payload: unknown): number[][] {

@@ -35,6 +35,10 @@ const stubClient = (overrides: Partial<OllamaClient> = {}): OllamaClient => ({
   generate: () => {
     throw new Error('unused');
   },
+  pullModel: async function* () {
+    await Promise.resolve();
+    yield { status: 'success' };
+  },
   ...overrides,
 });
 
@@ -63,13 +67,36 @@ describe('ModelPicker', () => {
     expect(screen.getByText('Loading models…')).toBeInTheDocument();
   });
 
-  it('shows the empty state with a pull hint', async () => {
-    setServices({ ollama: stubClient({ listModels: () => Promise.resolve([]) }) });
+  it('shows the empty state with a 1-click download button and ADR-028 disclosure', async () => {
+    const user = userEvent.setup();
+    let installed: OllamaModel[] = [];
+    const pullModel = vi.fn(async function* () {
+      await Promise.resolve();
+      installed = [model];
+      yield { status: 'pulling manifest' };
+      yield { status: 'success' };
+    });
+    setServices({
+      ollama: stubClient({
+        listModels: () => Promise.resolve(installed),
+        pullModel,
+      }),
+    });
     render(wrap(<ModelPicker />));
     await waitFor(() => {
       expect(screen.getByText('No models installed')).toBeInTheDocument();
     });
-    expect(screen.getByText(/ollama pull/)).toBeInTheDocument();
+    const downloadBtn = screen.getByRole('button', { name: 'Download llama3.1:8b (~4.7 GB)' });
+    expect(downloadBtn).toBeInTheDocument();
+    expect(
+      screen.getByText(/Downloads model weights from ollama\.com via your local Ollama/i),
+    ).toBeInTheDocument();
+
+    await user.click(downloadBtn);
+    await waitFor(() => {
+      expect(useSettingsStore.getState().defaultModel).toBe('llama3.1:8b');
+    });
+    expect(pullModel).toHaveBeenCalledWith('llama3.1:8b', expect.any(AbortSignal));
   });
 
   it('persists the selection to settings.defaultModel', async () => {
@@ -118,7 +145,7 @@ describe('ModelPicker', () => {
     expect(screen.queryByRole('option', { name: /nomic-embed-text/ })).not.toBeInTheDocument();
   });
 
-  it('shows empty state with llama3.1:8b pull hint when only embedding models are installed', async () => {
+  it('shows empty state with 1-click llama3.1:8b download when only embedding models are installed', async () => {
     const embedOnly: OllamaModel = {
       name: 'bge-m3:latest',
       size: 1_200_000_000,
@@ -132,7 +159,9 @@ describe('ModelPicker', () => {
     await waitFor(() => {
       expect(screen.getByText('No models installed')).toBeInTheDocument();
     });
-    expect(screen.getByText(/ollama pull llama3\.1:8b/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Download llama3.1:8b (~4.7 GB)' }),
+    ).toBeInTheDocument();
     expect(useSettingsStore.getState().defaultModel).toBeNull();
   });
 });

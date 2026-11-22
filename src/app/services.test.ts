@@ -33,6 +33,9 @@ const stubClient = (overrides: Partial<OllamaClient> = {}): OllamaClient => ({
   generate: () => {
     throw new Error('unused in this test');
   },
+  pullModel: () => {
+    throw new Error('unused in this test');
+  },
   ...overrides,
 });
 
@@ -95,6 +98,27 @@ describe('composition root', () => {
     await client.health();
 
     expect(captured).toEqual([DIRECT_URL, MAC_PROXY_URL]);
+  });
+
+  it('delegates pullModel through the settings-bound Ollama client', async () => {
+    const capturedUrls: string[] = [];
+    const pullSpy = vi.fn(async function* (name: string) {
+      await Promise.resolve();
+      yield { status: `pulled:${name}` };
+    });
+    const client = createSettingsBoundOllamaClient((config) => {
+      capturedUrls.push(config.baseUrl);
+      return stubClient({ pullModel: pullSpy });
+    });
+
+    useSettingsStore.getState().setSettings({ ollamaUrl: MAC_PROXY_URL });
+    const events = [];
+    for await (const event of client.pullModel('llama3.1:8b')) {
+      events.push(event);
+    }
+    expect(capturedUrls).toEqual([MAC_PROXY_URL]);
+    expect(pullSpy).toHaveBeenCalledWith('llama3.1:8b', undefined);
+    expect(events).toEqual([{ status: 'pulled:llama3.1:8b' }]);
   });
 
   it('falls back bi-directionally between DIRECT_URL and MAC_PROXY_URL, persisting only on success', async () => {

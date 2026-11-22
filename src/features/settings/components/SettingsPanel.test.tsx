@@ -42,6 +42,10 @@ const stubClient = (overrides: Partial<OllamaClient> = {}): OllamaClient => ({
   generate: () => {
     throw new Error('unused');
   },
+  pullModel: async function* () {
+    await Promise.resolve();
+    yield { status: 'success' };
+  },
   ...overrides,
 });
 
@@ -288,5 +292,35 @@ describe('SettingsPanel', () => {
     expect(
       screen.getByRole('heading', { level: 3, name: 'Keyboard shortcuts' }),
     ).toBeInTheDocument();
+  });
+
+  it('offers 1-click llama3.1:8b download in Connection when no chat models are installed and auto-selects it', async () => {
+    const user = userEvent.setup();
+    let installed: OllamaModel[] = [];
+    const pullModel = vi.fn(async function* () {
+      await Promise.resolve();
+      installed = [model('llama3.1:8b')];
+      yield { status: 'success' };
+    });
+    setServices({
+      ollama: stubClient({
+        listModels: () => Promise.resolve(installed),
+        pullModel,
+      }),
+    });
+
+    renderPanel();
+    const downloadBtn = await screen.findByRole('button', {
+      name: 'Download llama3.1:8b (~4.7 GB)',
+    });
+    expect(
+      screen.getAllByText(/Downloads model weights from ollama\.com via your local Ollama/i).length,
+    ).toBeGreaterThanOrEqual(1);
+
+    await user.click(downloadBtn);
+    await waitFor(() => {
+      expect(useSettingsStore.getState().defaultModel).toBe('llama3.1:8b');
+    });
+    expect(pullModel).toHaveBeenCalledWith('llama3.1:8b', expect.any(AbortSignal));
   });
 });

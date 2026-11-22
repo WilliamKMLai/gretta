@@ -16,10 +16,32 @@
  * panel can say so at the moment of choosing.
  */
 import type { ReactElement } from 'react';
-import { Field, Select } from '@fluentui/react-components';
+import { Field, Select, makeStyles, tokens } from '@fluentui/react-components';
+import { ModelPullControl } from '../../../components/ModelPullControl';
+import { isModelInstalled, useModelPull } from '../../../hooks/useModelPull';
 import { useModelDetails, useModels } from '../../../hooks/useOllamaQueries';
 import { VISION_CAPABILITY } from '../../ai';
 import type { UseSettingsFormResult } from '../useSettingsForm';
+
+const RECOMMENDED_VISION_MODEL = 'llava:7b';
+const VISION_NAME_HINTS = [
+  'llava',
+  'vision',
+  'vl',
+  'moondream',
+  'pixtral',
+  'bakllava',
+  'minicpm-v',
+] as const;
+
+function looksLikeVisionModel(name: string): boolean {
+  const lower = name.toLowerCase();
+  return VISION_NAME_HINTS.some((hint) => lower.includes(hint));
+}
+
+const useStyles = makeStyles({
+  root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
+});
 
 /** Placeholder shown while `/api/show` is in flight — never a false negative. */
 const CHECKING = 'Checking whether this model can read images…';
@@ -61,6 +83,7 @@ function describeCapability(
 export type VisionModelFieldProps = Pick<UseSettingsFormResult, 'form' | 'setAndCommit'>;
 
 export function VisionModelField({ form, setAndCommit }: VisionModelFieldProps): ReactElement {
+  const styles = useStyles();
   const { watch } = form;
   const models = useModels();
   const installed = models.data ?? [];
@@ -71,32 +94,71 @@ export function VisionModelField({ form, setAndCommit }: VisionModelFieldProps):
 
   const details = useModelDetails(effectiveModel === '' ? null : effectiveModel);
   const missingSelection =
-    visionModel !== '' && !models.isLoading && !installed.some((m) => m.name === visionModel);
+    visionModel !== '' && !models.isLoading && !isModelInstalled(installed, visionModel);
+
+  const hasVisionNamedModel = installed.some((model) => looksLikeVisionModel(model.name));
+  const effectiveLacksVision =
+    effectiveModel !== '' &&
+    isModelInstalled(installed, effectiveModel) &&
+    details.isSuccess &&
+    !details.data.capabilities.includes(VISION_CAPABILITY);
+  const noEffectiveVisionInstalled =
+    (effectiveModel === '' || !isModelInstalled(installed, effectiveModel)) && !hasVisionNamedModel;
+
+  const pullTarget = !models.isSuccess
+    ? null
+    : visionModel !== '' && !isModelInstalled(installed, visionModel)
+      ? visionModel
+      : (effectiveLacksVision || noEffectiveVisionInstalled) &&
+          !isModelInstalled(installed, RECOMMENDED_VISION_MODEL)
+        ? RECOMMENDED_VISION_MODEL
+        : null;
+
+  const pullVisionModel = useModelPull(pullTarget ?? RECOMMENDED_VISION_MODEL, {
+    onSuccess: (pulled) => {
+      setAndCommit('visionModel', pulled);
+    },
+  });
 
   return (
-    <Field
-      label="Vision model"
-      hint={
-        missingSelection
-          ? `${visionModel} is not installed on this server — pull it or pick another.`
-          : describeCapability(effectiveModel, details)
-      }
-    >
-      <Select
-        value={visionModel}
-        disabled={models.isLoading}
-        onChange={(_, data) => {
-          setAndCommit('visionModel', data.value);
-        }}
+    <div className={styles.root}>
+      <Field
+        label="Vision model"
+        hint={
+          missingSelection
+            ? `${visionModel} is not installed on this server — pull it or pick another.`
+            : describeCapability(effectiveModel, details)
+        }
       >
-        <option value="">Same as the default model</option>
-        {missingSelection && <option value={visionModel}>{visionModel} (not installed)</option>}
-        {installed.map((model) => (
-          <option key={model.name} value={model.name}>
-            {model.name}
-          </option>
-        ))}
-      </Select>
-    </Field>
+        <Select
+          value={visionModel}
+          disabled={models.isLoading}
+          onChange={(_, data) => {
+            setAndCommit('visionModel', data.value);
+          }}
+        >
+          <option value="">Same as the default model</option>
+          {missingSelection && <option value={visionModel}>{visionModel} (not installed)</option>}
+          {installed.map((model) => (
+            <option key={model.name} value={model.name}>
+              {model.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {pullTarget === null ? null : (
+        <ModelPullControl
+          modelName={pullTarget}
+          isPulling={pullVisionModel.isPulling}
+          status={pullVisionModel.status}
+          completed={pullVisionModel.completed}
+          total={pullVisionModel.total}
+          fraction={pullVisionModel.fraction}
+          error={pullVisionModel.error}
+          onStart={pullVisionModel.startPull}
+          onCancel={pullVisionModel.cancelPull}
+        />
+      )}
+    </div>
   );
 }

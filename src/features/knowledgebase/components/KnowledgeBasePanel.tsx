@@ -37,8 +37,10 @@ import {
 import { AddRegular, ArrowSyncRegular } from '@fluentui/react-icons';
 import { getServices } from '../../../app/services';
 import { EmptyState } from '../../../components/EmptyState';
+import { ModelPullControl } from '../../../components/ModelPullControl';
 import { useAppToasts } from '../../../components/toaster';
 import { useKbCollections, useKbHealth } from '../../../hooks/useKbQueries';
+import { isModelInstalled, useModelPull } from '../../../hooks/useModelPull';
 import { useModels } from '../../../hooks/useOllamaQueries';
 import { newId } from '../../../utils/id';
 import { describeFolderProblem, filterEmbeddingModels } from '../embeddingModels';
@@ -106,6 +108,15 @@ export function KnowledgeBasePanel(): ReactElement {
   const refresh = (): void => {
     void collections.refetch();
   };
+
+  const targetEmbeddingModel = defaultModel !== '' ? defaultModel : 'nomic-embed-text:latest';
+  const missingEmbeddingModel =
+    ollamaModels.isSuccess && !isModelInstalled(ollamaModels.data, targetEmbeddingModel);
+  const pullEmbeddingModel = useModelPull(targetEmbeddingModel, {
+    onSuccess: () => {
+      refresh();
+    },
+  });
 
   const installedModels = (ollamaModels.data ?? []).map((model) => model.name);
   // `/api/tags` does not report capabilities, so embedding models are matched by
@@ -241,6 +252,27 @@ export function KnowledgeBasePanel(): ReactElement {
         <Body1Strong as="h2" className={styles.heading}>
           Collections on this computer
         </Body1Strong>
+        {missingEmbeddingModel ? (
+          <>
+            <MessageBar intent="warning">
+              <MessageBarBody>
+                Indexing and search need the configured embedding model ({targetEmbeddingModel}),
+                which is not installed in Ollama yet.
+              </MessageBarBody>
+            </MessageBar>
+            <ModelPullControl
+              modelName={targetEmbeddingModel}
+              isPulling={pullEmbeddingModel.isPulling}
+              status={pullEmbeddingModel.status}
+              completed={pullEmbeddingModel.completed}
+              total={pullEmbeddingModel.total}
+              fraction={pullEmbeddingModel.fraction}
+              error={pullEmbeddingModel.error}
+              onStart={pullEmbeddingModel.startPull}
+              onCancel={pullEmbeddingModel.cancelPull}
+            />
+          </>
+        ) : null}
         <Text size={200} className={styles.muted}>
           Shared by every document. Tick “Use in this document” on the ones this document should
           draw on.

@@ -7,8 +7,13 @@
 import { useEffect, useMemo } from 'react';
 import type { ReactElement } from 'react';
 import { Dropdown, Option, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
-import { useSettingsStore } from '../../settings';
+import { ModelPullControl } from '../../../components/ModelPullControl';
+import { useModelPull } from '../../../hooks/useModelPull';
 import { useModels } from '../../../hooks/useOllamaQueries';
+import { useSettingsStore } from '../../settings';
+
+const RECOMMENDED_CHAT_MODEL = 'llama3.1:8b';
+const RECOMMENDED_CHAT_MODEL_SIZE = '~4.7 GB';
 
 /**
  * Embedding-only model substrings (matching features/knowledgebase/embeddingModels.ts;
@@ -33,7 +38,6 @@ function looksLikeEmbeddingModel(name: string): boolean {
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS, minWidth: 0 },
   dropdown: { minWidth: 0 },
-  hint: { color: tokens.colorNeutralForeground3 },
   error: { color: tokens.colorPaletteRedForeground1 },
 });
 
@@ -42,6 +46,11 @@ export function ModelPicker(): ReactElement {
   const models = useModels();
   const selected = useSettingsStore((state) => state.defaultModel);
   const setSettings = useSettingsStore((state) => state.setSettings);
+  const pull = useModelPull(RECOMMENDED_CHAT_MODEL, {
+    onSuccess: (pulled) => {
+      setSettings({ defaultModel: pulled });
+    },
+  });
 
   const chatModels = useMemo(
     () =>
@@ -98,10 +107,19 @@ export function ModelPicker(): ReactElement {
         <Text size={200} className={styles.error}>
           Can't load models — check the connection banner.
         </Text>
-      ) : chatModels.length === 0 && !models.isPending ? (
-        <Text size={200} className={styles.hint}>
-          Install one with `ollama pull llama3.1:8b`.
-        </Text>
+      ) : models.isSuccess && chatModels.length === 0 ? (
+        <ModelPullControl
+          modelName={RECOMMENDED_CHAT_MODEL}
+          sizeHint={RECOMMENDED_CHAT_MODEL_SIZE}
+          isPulling={pull.isPulling}
+          status={pull.status}
+          completed={pull.completed}
+          total={pull.total}
+          fraction={pull.fraction}
+          error={pull.error}
+          onStart={pull.startPull}
+          onCancel={pull.cancelPull}
+        />
       ) : null}
     </div>
   );

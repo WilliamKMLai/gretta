@@ -21,9 +21,11 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
+import { ModelPullControl } from '../../../components/ModelPullControl';
 import { kbKeys } from '../../../hooks/useKbQueries';
+import { isModelInstalled, useModelPull } from '../../../hooks/useModelPull';
 import { useModels } from '../../../hooks/useOllamaQueries';
-import { useSettingsStore } from '../settings.store';
+import { DEFAULT_SETTINGS, useSettingsStore } from '../settings.store';
 import type { UseSettingsFormResult } from '../useSettingsForm';
 
 const useStyles = makeStyles({
@@ -52,10 +54,15 @@ export function KnowledgeBaseSection({
   // "not installed" warning, and only an opaque runtime error at search time.
   const litEnabled = watch('litEnabled');
   const showEmbeddingModel = kbEnabled || litEnabled;
+  const targetEmbeddingModel =
+    embeddingModel !== '' ? embeddingModel : DEFAULT_SETTINGS.defaultEmbeddingModel;
   const missingEmbedSelection =
-    embeddingModel !== '' &&
-    !models.isLoading &&
-    !installed.some((model) => model.name === embeddingModel);
+    embeddingModel !== '' && !models.isLoading && !isModelInstalled(installed, embeddingModel);
+  const pullEmbeddingModel = useModelPull(targetEmbeddingModel, {
+    onSuccess: (pulled) => {
+      setAndCommit('defaultEmbeddingModel', pulled);
+    },
+  });
 
   const commitKbUrl = (): void => {
     const previous = useSettingsStore.getState().kbUrl;
@@ -137,6 +144,21 @@ export function KnowledgeBaseSection({
           </Select>
         </Field>
       )}
+      {showEmbeddingModel &&
+      models.isSuccess &&
+      !isModelInstalled(installed, targetEmbeddingModel) ? (
+        <ModelPullControl
+          modelName={targetEmbeddingModel}
+          isPulling={pullEmbeddingModel.isPulling}
+          status={pullEmbeddingModel.status}
+          completed={pullEmbeddingModel.completed}
+          total={pullEmbeddingModel.total}
+          fraction={pullEmbeddingModel.fraction}
+          error={pullEmbeddingModel.error}
+          onStart={pullEmbeddingModel.startPull}
+          onCancel={pullEmbeddingModel.cancelPull}
+        />
+      ) : null}
     </div>
   );
 }
