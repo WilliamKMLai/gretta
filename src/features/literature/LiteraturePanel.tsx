@@ -11,7 +11,7 @@
  * promise than the one that holds.
  */
 import { useCallback } from 'react';
-import type { ReactElement } from 'react';
+import type { KeyboardEvent, ReactElement } from 'react';
 import {
   Body1,
   Button,
@@ -102,6 +102,15 @@ const useStyles = makeStyles({
     gap: tokens.spacingHorizontalS,
     color: tokens.colorNeutralForeground3,
   },
+  visuallyHidden: {
+    position: 'absolute',
+    width: '1px',
+    height: '1px',
+    margin: '-1px',
+    overflow: 'hidden',
+    clip: 'rect(0 0 0 0)',
+    whiteSpace: 'nowrap',
+  },
 });
 
 /**
@@ -128,9 +137,20 @@ export function LiteraturePanel(): ReactElement {
 
   const anySource = Object.values(sources).some(Boolean);
   const tooLong = draft.length > MAX_QUERY_CHARS;
+  const canSearch = !busy && draft.trim() !== '' && !tooLong && anySource;
   const searchingStatus = litVerification
     ? 'Searching, checking retractions, and ranking against your selection…'
     : 'Searching and ranking against your selection…';
+  const liveAnnouncement =
+    phase === 'drafting'
+      ? 'Drafting search query from selection…'
+      : phase === 'searching'
+        ? 'Searching literature sources…'
+        : phase === 'done'
+          ? results.length === 0
+            ? 'No results'
+            : `Found ${String(results.length)} result${results.length === 1 ? '' : 's'}`
+          : '';
 
   const onDraftChange = useCallback(
     (_event: unknown, data: { value: string }) => {
@@ -138,6 +158,26 @@ export function LiteraturePanel(): ReactElement {
     },
     [setDraft],
   );
+
+  const onQueryKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && !event.shiftKey && event.key === 'Enter') {
+      if (canSearch) {
+        event.preventDefault();
+        void search();
+      }
+    } else if (event.key === 'Escape' && busy) {
+      event.preventDefault();
+      cancel();
+    }
+  };
+
+  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (!event.defaultPrevented && event.key === 'Escape' && busy) {
+      event.preventDefault();
+      cancel();
+    }
+  };
 
   if (!litEnabled) {
     // Matches the knowledge base: a feature that is off should be switchable on
@@ -162,7 +202,10 @@ export function LiteraturePanel(): ReactElement {
   }
 
   return (
-    <div className={styles.root}>
+    <div className={styles.root} onKeyDown={onPanelKeyDown}>
+      <div aria-live="polite" role="status" className={styles.visuallyHidden}>
+        {liveAnnouncement}
+      </div>
       <Caption1 className={mergeClasses(styles.promise, styles.fixed)}>
         Literature search reaches third-party scholarly APIs. It sends only a search query you have
         seen and approved — never your document, your excerpts, or your prompts.
@@ -210,7 +253,14 @@ export function LiteraturePanel(): ReactElement {
         }
         validationState={tooLong ? 'error' : 'none'}
       >
-        <Textarea value={draft} onChange={onDraftChange} resize="vertical" rows={2} />
+        <Textarea
+          value={draft}
+          onChange={onDraftChange}
+          onKeyDown={onQueryKeyDown}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+          resize="vertical"
+          rows={2}
+        />
       </Field>
 
       <LiteratureAdvancedParams />
@@ -222,7 +272,7 @@ export function LiteraturePanel(): ReactElement {
           onClick={() => {
             void search();
           }}
-          disabled={busy || draft.trim() === '' || tooLong || !anySource}
+          disabled={!canSearch}
         >
           {phase === 'searching' ? 'Searching…' : 'Search'}
         </Button>

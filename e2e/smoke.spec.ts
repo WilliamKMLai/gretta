@@ -1,9 +1,15 @@
 /**
  * Browser smoke (mock office mode): the shell renders, views switch, and the
- * chat surface exposes its core controls. Run locally with `pnpm e2e` — the
- * dev server serves /taskpane.html with the in-memory office mock.
+ * chat surface + Mock Word Document Workbench complete a full selection →
+ * NDJSON stream → Replace selection loop offline.
  */
 import { expect, test } from '@playwright/test';
+
+const CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-headers': '*',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+};
 
 test('shell renders and views switch', async ({ page }) => {
   // Stub the synchronous Office.js CDN script so browser-mode E2E stays offline/hermetic;
@@ -41,4 +47,130 @@ test('shell renders and views switch', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Literature', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Generate' })).toBeVisible();
+});
+
+test('selects mock document text, streams NDJSON response, and replaces selection', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 720 });
+
+  await page.route('https://appsforoffice.microsoft.com/**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
+  });
+
+  const chatRequests: string[] = [];
+  await page.route('http://127.0.0.1:11434/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      return;
+    }
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/version') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({ version: '0.6.0' }),
+      });
+      return;
+    }
+    if (url.pathname === '/api/tags') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          models: [
+            {
+              name: 'llama3.1:8b',
+              size: 4_700_000_000,
+              modified_at: '2026-07-01T00:00:00Z',
+              details: { parameter_size: '8B', quantization_level: 'Q4_K_M' },
+            },
+          ],
+        }),
+      });
+      return;
+    }
+    if (url.pathname === '/api/show') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          details: { family: 'llama', parameter_size: '8B', format: 'gguf' },
+          capabilities: ['completion'],
+        }),
+      });
+      return;
+    }
+    if (url.pathname === '/api/chat') {
+      chatRequests.push(route.request().postData() ?? '');
+      const ndjson = [
+        JSON.stringify({ message: { content: 'Tightened ' }, done: false }),
+        JSON.stringify({
+          message: { content: 'manuscript sentence.' },
+          done: true,
+          total_duration: 120_000_000,
+          eval_count: 6,
+          prompt_eval_count: 24,
+          eval_duration: 100_000_000,
+        }),
+      ].join('\n');
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/x-ndjson',
+        body: `${ndjson}\n`,
+      });
+      return;
+    }
+    await route.fulfill({ status: 404, headers: CORS_HEADERS, body: '' });
+  });
+
+  await page.goto('/taskpane.html');
+
+  const docTextarea = page.getByRole('textbox', { name: 'Mock document' });
+  await expect(docTextarea).toBeVisible();
+
+  // Select "Select part of this paragraph" inside the mock document workbench.
+  const targetSnippet = 'Select part of this paragraph';
+  await docTextarea.evaluate(
+    (
+      el: {
+        value: string;
+        focus: () => void;
+        setSelectionRange: (start: number, end: number) => void;
+        dispatchEvent: (event: Event) => boolean;
+      },
+      snippet: string,
+    ) => {
+      const start = el.value.indexOf(snippet);
+      el.focus();
+      el.setSelectionRange(start, start + snippet.length);
+      el.dispatchEvent(new Event('select', { bubbles: true }));
+    },
+    targetSnippet,
+  );
+
+  // Pick the mocked model (works both before and after default-model auto-selection).
+  const modelCombo = page.getByRole('combobox', { name: 'Model' });
+  await expect(modelCombo).toBeEnabled();
+  await modelCombo.click();
+  await page.getByRole('option', { name: /llama3\.1:8b/ }).click();
+
+  // Switch context source to Selection so the selected mock document text feeds the prompt.
+  await page.getByRole('button', { name: /^Context:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Selection' }).click();
+
+  await page.getByRole('textbox', { name: 'Prompt' }).fill('Tighten this sentence.');
+  await page.getByRole('button', { name: 'Generate' }).click();
+
+  await expect(page.getByText('Tightened manuscript sentence.')).toBeVisible();
+  expect(chatRequests[0]).toContain(targetSnippet);
+
+  await page.getByRole('button', { name: 'Replace', exact: true }).click();
+  await expect(docTextarea).toHaveValue(
+    /Tightened manuscript sentence\., then use the actions above to read or replace it\./,
+  );
 });

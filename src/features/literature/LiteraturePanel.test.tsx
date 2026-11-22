@@ -13,11 +13,11 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement, ReactNode } from 'react';
-import { setServices } from '../../app/services';
-import type { OfficeService, SelectionInfo } from '../../services/office';
+import { initServices, setServices } from '../../app/services';
+import type { HostInfo, OfficeService, SelectionInfo } from '../../services/office';
 import type { OllamaClient, StreamEvent } from '../../services/ollama';
 import { useSettingsStore } from '../settings';
 import { useLiteratureStore } from './literature.store';
@@ -57,6 +57,8 @@ function noTokens(): AsyncIterable<StreamEvent> {
   };
 }
 
+const BROWSER_HOST: HostInfo = { available: false, host: 'unknown', platform: 'unknown' };
+
 beforeEach(() => {
   useSettingsStore.setState(
     {
@@ -67,6 +69,10 @@ beforeEach(() => {
     true,
   );
   useLiteratureStore.setState(initialLiterature, true);
+});
+
+afterEach(() => {
+  initServices(BROWSER_HOST);
 });
 
 describe('LiteraturePanel', () => {
@@ -180,5 +186,104 @@ describe('LiteraturePanel', () => {
     render(wrap(<LiteraturePanel />));
     expect(screen.getByRole('button', { name: /^search$/i })).toBeDisabled();
     expect(screen.getByText(/shorten to 256 or fewer/i)).toBeVisible();
+  });
+
+  it('submits the reviewed query on Ctrl+Enter and cancels an active run on Escape', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<SelectionInfo>();
+    setServices({
+      office: stubOffice(pending.promise) as OfficeService,
+      ollama: { generate: () => noTokens() } as unknown as OllamaClient,
+    });
+
+    render(wrap(<LiteraturePanel />));
+    const queryBox = screen.getByLabelText('Search query');
+    expect(queryBox).toHaveAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter');
+
+    await user.click(screen.getByRole('button', { name: /draft a query/i }));
+    expect(useLiteratureStore.getState().phase).toBe('drafting');
+
+    await user.click(queryBox);
+    await user.keyboard('{Escape}');
+    expect(useLiteratureStore.getState().phase).toBe('idle');
+
+    pending.resolve({ text: 'a passage', isEmpty: false });
+
+    // Disable all sources: Ctrl+Enter must be gated by canSearch.
+    useSettingsStore.setState({
+      litSources: { pubmed: false, biorxiv: false, medrxiv: false, openalex: false },
+    });
+    useLiteratureStore.setState({ draft: 'crispr base editing', phase: 'ready' });
+    await user.click(queryBox);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(useLiteratureStore.getState().phase).toBe('ready');
+
+    // Re-enable a source (using cache hit to verify search() actually executes without network).
+    useSettingsStore.setState({
+      litSources: { pubmed: true, biorxiv: false, medrxiv: false, openalex: false },
+      litVerification: false,
+    });
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new Error('network offline'));
+    await user.click(queryBox);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalled();
+    });
+    fetchSpy.mockRestore();
+  });
+
+  it('keeps a persistent aria-live status region announcing drafting, searching, and result counts', () => {
+    render(wrap(<LiteraturePanel />));
+    const status = screen.getByRole('status');
+    expect(status).toHaveAttribute('aria-live', 'polite');
+    expect(status).toHaveTextContent('');
+
+    act(() => {
+      useLiteratureStore.setState({ phase: 'drafting' });
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(/drafting search query/i);
+
+    act(() => {
+      useLiteratureStore.setState({ phase: 'searching' });
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(/searching literature sources/i);
+
+    act(() => {
+      useLiteratureStore.setState({ phase: 'done', results: [] });
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('No results');
+
+    act(() => {
+      useLiteratureStore.setState({
+        phase: 'done',
+        results: [
+          {
+            record: {
+              id: '1',
+              doi: null,
+              pmid: '1',
+              arxivId: null,
+              openAlexId: null,
+              title: 'Result One',
+              authors: [],
+              containerTitle: null,
+              issued: null,
+              abstract: null,
+              type: 'article',
+              url: null,
+              discoveredVia: 'pubmed',
+            },
+            signals: { openAlex: null, pubmed: null, crossref: null },
+            updates: { checked: false, updates: [] },
+            relevance: null,
+            stance: null,
+            tier: 'queued',
+          },
+        ],
+      });
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Found 1 result');
   });
 });

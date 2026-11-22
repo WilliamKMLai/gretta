@@ -108,6 +108,15 @@ export interface OfficeService {
   /** Replaces the current selection with plain text. */
   replaceSelection(text: string): Promise<void>;
 
+  /**
+   * Replaces the current selection with plain text recorded as a Word tracked
+   * change (`Document.changeTrackingMode`, WordApi 1.4). Preserves the host's
+   * prior tracking mode when Track Changes was already active, and restores
+   * `'Off'` only when it started `'Off'`. Throws a typed `api-unsupported`
+   * `OfficeError` on older hosts so the UI can disable or hide the action.
+   */
+  replaceSelectionTracked(text: string): Promise<void>;
+
   /** Inserts plain text at the cursor (after a selection, if any). */
   insertAtCursor(text: string): Promise<void>;
 

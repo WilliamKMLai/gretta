@@ -120,6 +120,140 @@ describe('WordOfficeService · batching and ordering', () => {
     await service().appendText('appended');
     expect(calls).toEqual(['body.insertText:End:"\\nappended"']);
   });
+
+  it('replaceSelectionTracked toggles TrackAll on and restores Off when priorMode was Off', async () => {
+    const calls: string[] = [];
+    const documentState = {
+      mode: 'Off' as 'Off' | 'TrackAll' | 'TrackMineOnly',
+      get changeTrackingMode() {
+        return this.mode;
+      },
+      set changeTrackingMode(next: 'Off' | 'TrackAll' | 'TrackMineOnly') {
+        calls.push(`setMode:${next}`);
+        this.mode = next;
+      },
+      load: (prop: string) => {
+        calls.push(`load:${prop}`);
+      },
+      getSelection: () => ({
+        insertText: (text: string, location: string) => {
+          calls.push(`insertText:${location}:${text}`);
+          return {
+            select: (mode: string) => {
+              calls.push(`select:${mode}`);
+            },
+          };
+        },
+      }),
+    };
+    const context = {
+      document: documentState,
+      sync: () => {
+        calls.push('sync');
+        return Promise.resolve();
+      },
+    };
+    globals.Word = { run: (cb: (c: typeof context) => Promise<unknown>) => cb(context) };
+
+    await service().replaceSelectionTracked('revised prose');
+    expect(calls).toEqual([
+      'load:changeTrackingMode',
+      'sync',
+      'setMode:TrackAll',
+      'insertText:Replace:revised prose',
+      'select:End',
+      'sync',
+      'setMode:Off',
+      'sync',
+    ]);
+    expect(documentState.mode).toBe('Off');
+  });
+
+  it.each(['TrackAll', 'TrackMineOnly'] as const)(
+    'replaceSelectionTracked preserves existing %s mode and never turns tracking off',
+    async (existingMode) => {
+      const calls: string[] = [];
+      const documentState = {
+        mode: existingMode as 'Off' | 'TrackAll' | 'TrackMineOnly',
+        get changeTrackingMode() {
+          return this.mode;
+        },
+        set changeTrackingMode(next: 'Off' | 'TrackAll' | 'TrackMineOnly') {
+          calls.push(`setMode:${next}`);
+          this.mode = next;
+        },
+        load: (prop: string) => {
+          calls.push(`load:${prop}`);
+        },
+        getSelection: () => ({
+          insertText: (text: string, location: string) => {
+            calls.push(`insertText:${location}:${text}`);
+            return {
+              select: (mode: string) => {
+                calls.push(`select:${mode}`);
+              },
+            };
+          },
+        }),
+      };
+      const context = {
+        document: documentState,
+        sync: () => {
+          calls.push('sync');
+          return Promise.resolve();
+        },
+      };
+      globals.Word = { run: (cb: (c: typeof context) => Promise<unknown>) => cb(context) };
+
+      await service().replaceSelectionTracked('revised prose');
+      expect(calls).toEqual([
+        'load:changeTrackingMode',
+        'sync',
+        'insertText:Replace:revised prose',
+        'select:End',
+        'sync',
+      ]);
+      expect(documentState.mode).toBe(existingMode);
+    },
+  );
+
+  it('replaceSelectionTracked restores Off in finally even when replacement sync fails', async () => {
+    let syncCall = 0;
+    const modes: string[] = [];
+    const documentState = {
+      mode: 'Off' as 'Off' | 'TrackAll' | 'TrackMineOnly',
+      get changeTrackingMode() {
+        return this.mode;
+      },
+      set changeTrackingMode(next: 'Off' | 'TrackAll' | 'TrackMineOnly') {
+        modes.push(next);
+        this.mode = next;
+      },
+      load: () => undefined,
+      getSelection: () => ({
+        insertText: () => ({ select: () => undefined }),
+      }),
+    };
+    const context = {
+      document: documentState,
+      sync: () => {
+        syncCall += 1;
+        if (syncCall === 2) {
+          return Promise.reject(Object.assign(new Error('locked'), { code: 'AccessDenied' }));
+        }
+        return Promise.resolve();
+      },
+    };
+    globals.Word = { run: (cb: (c: typeof context) => Promise<unknown>) => cb(context) };
+
+    const failure = await service()
+      .replaceSelectionTracked('revised')
+      .catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(OfficeError);
+    expect((failure as OfficeError).code).toBe('AccessDenied');
+    expect(modes).toEqual(['TrackAll', 'Off']);
+    expect(documentState.mode).toBe('Off');
+  });
 });
 
 describe('WordOfficeService · failure normalization and gating', () => {
@@ -145,6 +279,19 @@ describe('WordOfficeService · failure normalization and gating', () => {
     globals.Word = { run };
     const failure = await service()
       .createComment('note')
+      .catch((e: unknown) => e);
+    expect((failure as OfficeError).kind).toBe('api-unsupported');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('replaceSelectionTracked fails fast with api-unsupported and never enters Word.run', async () => {
+    globals.Office = {
+      context: { requirements: { isSetSupported: () => false } },
+    };
+    const run = vi.fn();
+    globals.Word = { run };
+    const failure = await service()
+      .replaceSelectionTracked('revised')
       .catch((e: unknown) => e);
     expect((failure as OfficeError).kind).toBe('api-unsupported');
     expect(run).not.toHaveBeenCalled();

@@ -16,7 +16,7 @@ import type {
   SelectedImages,
   SelectionInfo,
 } from './office.types';
-import { WORD_API_COMMENTS, isVersionAtLeast } from './requirements';
+import { WORD_API_COMMENTS, WORD_API_TRACKED_CHANGES, isVersionAtLeast } from './requirements';
 
 /** Seed document for browser dev mode — enough structure to exercise every op. */
 export const SAMPLE_DOCUMENT_TEXT = [
@@ -54,23 +54,39 @@ export interface MockHighlight {
   anchor: string;
 }
 
+export interface MockTrackedChange {
+  /** Selected text deleted by the tracked replacement. */
+  before: string;
+  /** Replacement text inserted in its place. */
+  after: string;
+  /** Character offset where the replacement started. */
+  start: number;
+}
+
 export interface MockOfficeState {
   text: string;
   selection: { start: number; end: number; text: string };
+  hostInfo: HostInfo;
+  selectedImages: SelectedImages;
   comments: MockComment[];
   highlights: MockHighlight[];
+  trackedChanges: MockTrackedChange[];
+  documentSettings: Record<string, string>;
+  hasPendingFailure: boolean;
 }
 
 export class MockOfficeService implements OfficeService {
   private text: string;
   private selStart: number;
   private selEnd: number;
-  private readonly hostInfo: HostInfo;
+  private hostInfo: HostInfo;
   private readonly supportedSets: Record<string, string>;
   private readonly comments: MockComment[] = [];
   private readonly highlights: MockHighlight[] = [];
-  private readonly selectedImages: SelectedImages;
+  private readonly trackedChanges: MockTrackedChange[] = [];
+  private selectedImages: SelectedImages;
   private pendingFailure: OfficeError | null = null;
+  private readonly listeners = new Set<() => void>();
 
   constructor(options: MockOfficeOptions = {}) {
     this.text = options.initialText ?? SAMPLE_DOCUMENT_TEXT;
@@ -87,7 +103,7 @@ export class MockOfficeService implements OfficeService {
   }
 
   ready(): Promise<HostInfo> {
-    return Promise.resolve(this.hostInfo);
+    return Promise.resolve({ ...this.hostInfo });
   }
 
   isApiSupported(set: 'WordApi', version: string): boolean {
@@ -110,6 +126,7 @@ export class MockOfficeService implements OfficeService {
   setDocumentSetting(key: string, value: string | null): Promise<void> {
     if (value === null) this.documentSettings.delete(key);
     else this.documentSettings.set(key, value);
+    this.notify();
     return Promise.resolve();
   }
 
@@ -158,6 +175,29 @@ export class MockOfficeService implements OfficeService {
     if (failure) return failure;
     this.text = this.text.slice(0, this.selStart) + text + this.text.slice(this.selEnd);
     this.selStart = this.selEnd = this.selStart + text.length;
+    this.notify();
+    return Promise.resolve();
+  }
+
+  /** Gated on WordApi 1.4 (`Document.changeTrackingMode`) and logs the redline. */
+  replaceSelectionTracked(text: string): Promise<void> {
+    if (!this.isApiSupported('WordApi', WORD_API_TRACKED_CHANGES)) {
+      return Promise.reject(
+        new OfficeError(
+          'api-unsupported',
+          `Tracked changes need Word API ${WORD_API_TRACKED_CHANGES}, which this Word version doesn't support.`,
+          { code: `WordApi<${WORD_API_TRACKED_CHANGES}` },
+        ),
+      );
+    }
+    const failure = this.takeFailure();
+    if (failure) return failure;
+    const before = this.selectionText();
+    const start = this.selStart;
+    this.trackedChanges.push({ before, after: text, start });
+    this.text = this.text.slice(0, this.selStart) + text + this.text.slice(this.selEnd);
+    this.selStart = this.selEnd = start + text.length;
+    this.notify();
     return Promise.resolve();
   }
 
@@ -167,6 +207,7 @@ export class MockOfficeService implements OfficeService {
     if (failure) return failure;
     this.text = this.text.slice(0, this.selEnd) + text + this.text.slice(this.selEnd);
     this.selStart = this.selEnd = this.selEnd + text.length;
+    this.notify();
     return Promise.resolve();
   }
 
@@ -175,6 +216,7 @@ export class MockOfficeService implements OfficeService {
     const failure = this.takeFailure();
     if (failure) return failure;
     this.text = `${this.text}\n${text}`;
+    this.notify();
     return Promise.resolve();
   }
 
@@ -192,6 +234,7 @@ export class MockOfficeService implements OfficeService {
     const failure = this.takeFailure();
     if (failure) return failure;
     this.comments.push({ text, anchor: this.selectionText() });
+    this.notify();
     return Promise.resolve();
   }
 
@@ -202,24 +245,73 @@ export class MockOfficeService implements OfficeService {
       color: color === 'none' ? null : color,
       anchor: this.selectionText(),
     });
+    this.notify();
     return Promise.resolve();
   }
 
   // ---- test & dev-harness helpers (not part of OfficeService) ----
 
-  /** Immutable snapshot of the document, selection, comments, and highlights. */
+  /** Subscribes to mock state changes; returns an unsubscribe callback. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** Immutable snapshot of the document, selection, host, and inspection logs. */
   getState(): MockOfficeState {
     return {
       text: this.text,
       selection: { start: this.selStart, end: this.selEnd, text: this.selectionText() },
+      hostInfo: { ...this.hostInfo },
+      selectedImages: {
+        images: [...this.selectedImages.images],
+        undecodable: [...this.selectedImages.undecodable],
+      },
       comments: [...this.comments],
       highlights: [...this.highlights],
+      trackedChanges: [...this.trackedChanges],
+      documentSettings: Object.fromEntries(this.documentSettings.entries()),
+      hasPendingFailure: this.pendingFailure !== null,
     };
+  }
+
+  setText(text: string, selection?: { start: number; end: number }): void {
+    this.text = text;
+    if (selection !== undefined) {
+      this.selStart = this.clamp(Math.min(selection.start, selection.end));
+      this.selEnd = this.clamp(Math.max(selection.start, selection.end));
+    } else {
+      this.selStart = this.clamp(this.selStart);
+      this.selEnd = this.clamp(this.selEnd);
+    }
+    this.notify();
   }
 
   setSelection(start: number, end: number): void {
     this.selStart = this.clamp(Math.min(start, end));
     this.selEnd = this.clamp(Math.max(start, end));
+    this.notify();
+  }
+
+  setSelectedImages(images: SelectedImages): void {
+    this.selectedImages = {
+      images: [...images.images],
+      undecodable: [...images.undecodable],
+    };
+    this.notify();
+  }
+
+  setHostAvailable(available: boolean): void {
+    this.hostInfo = available
+      ? {
+          available: true,
+          host: 'Word',
+          platform: this.hostInfo.platform === 'unknown' ? 'Mac' : this.hostInfo.platform,
+        }
+      : { available: false, host: 'unknown', platform: 'unknown' };
+    this.notify();
   }
 
   /** Selects the first occurrence of `snippet`; throws if absent (test bug). */
@@ -235,6 +327,7 @@ export class MockOfficeService implements OfficeService {
   failNextOperation(error?: OfficeError): void {
     this.pendingFailure =
       error ?? new OfficeError('office-failed', 'Mock failure requested by test.');
+    this.notify();
   }
 
   /** Pops the queued failure as a rejection, or null when none is queued. */
@@ -242,7 +335,14 @@ export class MockOfficeService implements OfficeService {
     if (this.pendingFailure === null) return null;
     const failure = this.pendingFailure;
     this.pendingFailure = null;
+    this.notify();
     return Promise.reject(failure);
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) {
+      listener();
+    }
   }
 
   private selectionText(): string {

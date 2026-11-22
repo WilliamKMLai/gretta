@@ -7,8 +7,9 @@
  *    `OfficeExtension.Error`s never escape this file.
  *
  * Requirement sets: every member used here is WordApi 1.1 except
- * `Range.insertComment` (1.4, runtime-gated); the manifest floor is 1.3 for
- * the table-paragraphs reason documented in ./requirements.ts.
+ * `Range.insertComment` and `Document.changeTrackingMode` (1.4, runtime-gated);
+ * the manifest floor is 1.3 for the table-paragraphs reason documented in
+ * ./requirements.ts.
  */
 import { OfficeError, toAppError } from '../../types/errors';
 import type {
@@ -20,7 +21,7 @@ import type {
   SelectedImages,
   SelectionInfo,
 } from './office.types';
-import { WORD_API_COMMENTS } from './requirements';
+import { WORD_API_COMMENTS, WORD_API_TRACKED_CHANGES } from './requirements';
 import { imagesFromOoxml } from './ooxml';
 
 /** Word's classic highlighter palette for our semantic colors. */
@@ -188,6 +189,51 @@ export class WordOfficeService implements OfficeService {
       const inserted = context.document.getSelection().insertText(text, 'Replace');
       inserted.select('End');
       await context.sync();
+    });
+  }
+
+  /**
+   * Replaces the selection as a Word tracked change (WordApi 1.4).
+   *
+   * Enables `'TrackAll'` only when `changeTrackingMode` started `'Off'` and
+   * restores `'Off'` in `finally` strictly in that case — never disabling
+   * Track Changes if the author already had `'TrackAll'` or `'TrackMineOnly'`
+   * turned on.
+   */
+  async replaceSelectionTracked(text: string): Promise<void> {
+    if (!this.isApiSupported('WordApi', WORD_API_TRACKED_CHANGES)) {
+      throw new OfficeError(
+        'api-unsupported',
+        `Tracked changes need Word API ${WORD_API_TRACKED_CHANGES}, which this Word version doesn't support.`,
+        { code: `WordApi<${WORD_API_TRACKED_CHANGES}` },
+      );
+    }
+    await this.run('replace the selection with tracked changes', async (context) => {
+      context.document.load('changeTrackingMode');
+      await context.sync();
+      const priorMode = context.document.changeTrackingMode;
+      const turnedOnTracking = priorMode === 'Off';
+      if (turnedOnTracking) {
+        context.document.changeTrackingMode = 'TrackAll';
+      }
+      let replaceFailed = false;
+      try {
+        const inserted = context.document.getSelection().insertText(text, 'Replace');
+        inserted.select('End');
+        await context.sync();
+      } catch (error) {
+        replaceFailed = true;
+        throw error;
+      } finally {
+        if (turnedOnTracking) {
+          context.document.changeTrackingMode = 'Off';
+          if (replaceFailed) {
+            await context.sync().catch(() => undefined);
+          } else {
+            await context.sync();
+          }
+        }
+      }
     });
   }
 

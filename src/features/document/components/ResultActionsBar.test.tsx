@@ -41,10 +41,64 @@ describe('ResultActionsBar', () => {
     expect(copy).toHaveBeenCalledWith('the result');
   });
 
-  it('hides Comment when WordApi 1.4 is unsupported', () => {
+  it('hides Comment and Replace (tracked change) when WordApi 1.4 is unsupported', () => {
     vi.spyOn(getServices().office, 'isApiSupported').mockReturnValue(false);
     renderBar('text');
     expect(screen.queryByRole('button', { name: 'Comment' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Replace (tracked change)' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('exposes Replace (tracked change), Append to end of document, and shortcut metadata', async () => {
+    const user = userEvent.setup();
+    const id = useHistoryStore.getState().addRecord({
+      prompt: 'revise',
+      response: '## Heading\n**Tracked** prose',
+      model: 'llama3',
+      outcome: 'completed',
+    });
+    const record = useHistoryStore.getState().records[0] ?? null;
+    const replaceTracked = vi.spyOn(getServices().office, 'replaceSelectionTracked');
+    const appendText = vi.spyOn(getServices().office, 'appendText');
+
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <ResultActionsBar
+          text={'## Heading\n**Tracked** prose'}
+          record={record}
+          onRefine={() => undefined}
+          refineDisabled={false}
+        />
+      </FluentProvider>,
+    );
+
+    expect(screen.getByRole('toolbar', { name: 'Result actions' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy' })).toHaveAttribute(
+      'aria-keyshortcuts',
+      'Control+Shift+C Meta+Shift+C',
+    );
+    expect(screen.getByRole('button', { name: 'Insert' })).toHaveAttribute(
+      'aria-keyshortcuts',
+      'Control+Shift+I Meta+Shift+I',
+    );
+    expect(screen.getByRole('button', { name: 'Refine' })).not.toHaveAttribute('title');
+
+    await user.click(screen.getByRole('button', { name: 'Replace (tracked change)' }));
+    expect(replaceTracked).toHaveBeenCalledWith('Heading\n\nTracked prose');
+    await waitFor(() => {
+      expect(useHistoryStore.getState().records.find((r) => r.id === id)?.applied?.kind).toBe(
+        'replace',
+      );
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Append to end of document' }));
+    expect(appendText).toHaveBeenCalledWith('Heading\n\nTracked prose');
+    await waitFor(() => {
+      expect(useHistoryStore.getState().records.find((r) => r.id === id)?.applied?.kind).toBe(
+        'append',
+      );
+    });
   });
 
   it('exports bare results as Markdown', async () => {
@@ -104,7 +158,9 @@ describe('ResultActionsBar', () => {
 });
 
 describe('compact pane (ADR-027)', () => {
-  it('keeps Copy and Insert inline and moves the rest behind More', () => {
+  it('keeps Copy and Insert inline and moves the rest behind More', async () => {
+    const user = userEvent.setup();
+    const appendText = vi.spyOn(getServices().office, 'appendText');
     render(
       <FluentProvider theme={webLightTheme}>
         <ResultActionsBar
@@ -122,6 +178,13 @@ describe('compact pane (ADR-027)', () => {
     // Replace/Refine/Export are still reachable, just not competing for space.
     expect(screen.queryByRole('button', { name: 'Replace' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Export' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect(
+      await screen.findByRole('menuitem', { name: 'Replace (tracked change)' }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Append to end of document' }));
+    expect(appendText).toHaveBeenCalledWith('result');
   });
 
   it('shows every action inline when there is room', () => {
