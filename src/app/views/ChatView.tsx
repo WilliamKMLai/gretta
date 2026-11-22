@@ -32,6 +32,7 @@ import {
 } from '../../features/ai';
 import { useHistoryStore } from '../../features/history';
 import { ContextSourcePicker, ResultActionsBar, useDocumentActions } from '../../features/document';
+import { KbBindingChip } from '../../features/knowledgebase';
 import { neededVars, useSelectedPrompt } from '../../features/prompts';
 import { useSettingsStore } from '../../features/settings';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
@@ -101,6 +102,7 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
   const setView = useUiStore((state) => state.setView);
 
   const model = useSettingsStore((state) => state.defaultModel);
+  const kbEnabled = useSettingsStore((state) => state.kbEnabled);
   const selectedPrompt = useSelectedPrompt();
 
   const streamText = useStreamStore((state) => state.text);
@@ -385,6 +387,13 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
             options={contextOptions}
             onChange={setContextSource}
           />
+          {kbEnabled && (
+            <KbBindingChip
+              onManage={() => {
+                setView('knowledge-base');
+              }}
+            />
+          )}
           <ImageAttachButton disabled={active} />
           <DocumentFigureButton available={hostInfo.available} disabled={active} />
         </div>

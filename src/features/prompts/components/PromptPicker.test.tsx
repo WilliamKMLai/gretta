@@ -91,7 +91,7 @@ describe('PromptPicker', () => {
     const copyBtn = screen.getByRole('button', { name: 'Customize copy' });
     await user.click(copyBtn);
 
-    const nameInput = await screen.findByRole('textbox', { name: 'Name' }, { timeout: 3000 });
+    const nameInput = await screen.findByLabelText(/^Name/);
     expect(nameInput).toHaveValue('Proofreading (Custom)');
   });
 });

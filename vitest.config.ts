@@ -24,6 +24,7 @@ export default defineConfig({
           globals: true,
           execArgv: ['--no-experimental-webstorage'],
           include: [
+            'scripts/*.test.mjs',
             'scripts/kb/**/*.test.mts',
             'src/services/ollama/**/*.test.ts',
             'src/services/literature/**/*.test.ts',

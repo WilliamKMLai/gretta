@@ -34,6 +34,7 @@
     "test:watch": "vitest",
     "test:kb-sqlite": "node --test --experimental-test-isolation=none --experimental-strip-types scripts/kb/migrate.test.mts scripts/kb/store.sqlite.test.mts",
     "e2e": "playwright test",
+    "test:e2e": "playwright test",
     "validate:manifest": "office-addin-manifest validate manifest/manifest.xml",
     "proxy": "node scripts/ollama-https-proxy.mjs",
     "kb": "node --experimental-strip-types scripts/kb/server.mts",

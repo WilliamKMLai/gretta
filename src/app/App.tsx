@@ -38,6 +38,7 @@ import {
   useStreamStore,
 } from '../features/ai';
 import { useHistoryStore } from '../features/history';
+import { useDocumentBinding } from '../features/knowledgebase';
 import { PromptPicker } from '../features/prompts';
 import { useTheme } from '../features/settings';
 import type { HostInfo } from '../services/office';
@@ -120,6 +121,7 @@ export interface AppProps {
 export function App({ hostInfo }: AppProps): ReactElement {
   const styles = useStyles();
   const theme = useTheme();
+  useDocumentBinding();
   const view = useUiStore((state) => state.view);
   const setView = useUiStore((state) => state.setView);
 

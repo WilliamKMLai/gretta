@@ -6,10 +6,13 @@ import type { ReactElement } from 'react';
 import { APP_TOASTER_ID } from '../../components/toaster';
 import { abortActiveGeneration, useAttachmentsStore, useStreamStore } from '../../features/ai';
 import { useHistoryStore } from '../../features/history';
+import { KB_BINDING_KEY, useKnowledgeBaseStore } from '../../features/knowledgebase';
 import { usePromptsStore } from '../../features/prompts';
 import { useSettingsStore } from '../../features/settings';
-import type { HostInfo } from '../../services/office';
+import type { KnowledgeBaseClient } from '../../services/knowledgebase';
+import { MockOfficeService, type HostInfo } from '../../services/office';
 import type { ChatRequest, OllamaClient, StreamEvent } from '../../services/ollama';
+import type { CollectionStatus } from '../../types/knowledgebase';
 import { initServices, setServices } from '../services';
 import { useUiStore } from '../ui.store';
 import { ChatView } from './ChatView';
@@ -20,6 +23,7 @@ const initialUi = useUiStore.getState();
 const initialSettings = useSettingsStore.getState();
 const initialPrompts = usePromptsStore.getState();
 const initialHistory = useHistoryStore.getState();
+const initialKb = useKnowledgeBaseStore.getState();
 const initialStream = useStreamStore.getState();
 
 function makeChatClient(requests: ChatRequest[], responseText = 'Generated result.'): OllamaClient {
@@ -78,6 +82,7 @@ beforeEach(() => {
   useSettingsStore.setState({ ...initialSettings, defaultModel: 'llama3.1:8b' }, true);
   usePromptsStore.setState(initialPrompts, true);
   useHistoryStore.setState(initialHistory, true);
+  useKnowledgeBaseStore.setState(initialKb, true);
   useStreamStore.setState(initialStream, true);
 });
 
@@ -164,5 +169,59 @@ describe('ChatView', () => {
     const refineContent = requests[1]?.messages[0]?.content ?? '';
     expect(refineContent).toContain('Cut to one sentence');
     expect(refineContent).toContain('--- previous result ---\n\nInitial summary.');
+  });
+
+  it('renders KbBindingChip beside ContextSourcePicker when kbEnabled and switches to knowledge-base on Manage…', async () => {
+    const user = userEvent.setup();
+    const collection: CollectionStatus = {
+      id: 'refs',
+      name: 'Reference library',
+      folders: ['/Users/me/refs'],
+      embeddingModel: 'nomic-embed-text',
+      phase: 'ready',
+      fileCount: 3,
+      chunkCount: 42,
+      maxChunks: 30_000,
+      capacityPct: 1,
+      overCapacity: false,
+      skipped: [],
+      lastIndexedAt: '2026-07-22T00:00:00.000Z',
+      message: null,
+      indexFigures: false,
+      figureCount: 0,
+      describedFigureCount: 0,
+    };
+    const stubKb: KnowledgeBaseClient = {
+      health: () => Promise.resolve({ name: 'gretta-kb', version: '1.0.0', ok: true }),
+      listCollections: () => Promise.resolve([collection]),
+      upsertCollection: () => Promise.resolve(collection),
+      deleteCollection: () => Promise.resolve(),
+      reindexCollection: () => Promise.resolve(collection),
+      getFigure: () => Promise.resolve(null),
+      pickFolder: () => Promise.resolve({ ok: false, reason: 'unsupported' }),
+      query: () => Promise.resolve([]),
+    };
+    const mockOffice = new MockOfficeService({});
+    await mockOffice.setDocumentSetting(KB_BINDING_KEY, JSON.stringify(['refs']));
+    setServices({ kb: stubKb, office: mockOffice });
+
+    const { unmount } = renderChatView();
+    expect(
+      screen.queryByRole('button', { name: /knowledge base collections/i }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    useSettingsStore.getState().setSettings({ kbEnabled: true });
+    renderChatView();
+
+    expect(screen.getByRole('button', { name: /Context:/ })).toBeInTheDocument();
+    const kbButton = await screen.findByRole('button', {
+      name: 'Knowledge base collections (KB: Reference library)',
+    });
+    expect(kbButton).toHaveTextContent('KB: Reference library');
+
+    await user.click(kbButton);
+    await user.click(await screen.findByRole('menuitem', { name: 'Manage…' }));
+    expect(useUiStore.getState().view).toBe('knowledge-base');
   });
 });

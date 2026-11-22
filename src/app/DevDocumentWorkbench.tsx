@@ -6,7 +6,7 @@
  * Gives `pnpm dev:web` and Playwright a live editable document with selection
  * sync, fixture presets, host toggles, and state inspectors without Word.
  */
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import type { HostInfo, MockOfficeService, MockOfficeState } from '../services/office';
 import { App } from './App';
 
@@ -176,12 +176,34 @@ export function DevDocumentWorkbench({
     }
   }, [open, state.text, state.selection.start, state.selection.end]);
 
-  const syncSelectionFromTextarea = (el: HTMLTextAreaElement): void => {
-    const current = mock.getState().selection;
-    if (current.start !== el.selectionStart || current.end !== el.selectionEnd) {
-      mock.setSelection(el.selectionStart, el.selectionEnd);
-    }
-  };
+  const syncSelectionFromTextarea = useCallback(
+    (el: HTMLTextAreaElement): void => {
+      const current = mock.getState().selection;
+      if (current.start !== el.selectionStart || current.end !== el.selectionEnd) {
+        mock.setSelection(el.selectionStart, el.selectionEnd);
+      }
+    },
+    [mock],
+  );
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (el === null) return;
+    const onNativeSelect = (): void => {
+      syncSelectionFromTextarea(el);
+    };
+    const onSelectionChange = (): void => {
+      if (document.activeElement === el) {
+        syncSelectionFromTextarea(el);
+      }
+    };
+    el.addEventListener('select', onNativeSelect);
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      el.removeEventListener('select', onNativeSelect);
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+  }, [open, syncSelectionFromTextarea]);
 
   if (!open) {
     return (

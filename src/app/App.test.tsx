@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { abortActiveGeneration, useAttachmentsStore, useStreamStore } from '../features/ai';
 import { useHistoryStore } from '../features/history';
+import { KB_BINDING_KEY, useKnowledgeBaseStore } from '../features/knowledgebase';
 import { useSettingsStore } from '../features/settings';
 import type { HostInfo } from '../services/office';
 import type { OllamaClient } from '../services/ollama';
@@ -29,6 +30,7 @@ const stubClient = (): OllamaClient => ({
 const initialUi = useUiStore.getState();
 const initialSettings = useSettingsStore.getState();
 const initialHistory = useHistoryStore.getState();
+const initialKb = useKnowledgeBaseStore.getState();
 const initialStream = useStreamStore.getState();
 
 beforeEach(() => {
@@ -38,6 +40,7 @@ beforeEach(() => {
   useUiStore.setState(initialUi, true);
   useSettingsStore.setState(initialSettings, true);
   useHistoryStore.setState(initialHistory, true);
+  useKnowledgeBaseStore.setState(initialKb, true);
   useStreamStore.setState(initialStream, true);
   setServices({ ollama: stubClient() });
 });
@@ -67,12 +70,27 @@ describe('App shell', () => {
     expect(document.getElementById('gretta-app')?.style.colorScheme).toBe('light');
   });
 
-  it('sets dark colorScheme on #gretta-app in dark mode without styling FluentProvider', () => {
+  it('sets dark colorScheme on #gretta-app in dark mode without styling FluentProvider', async () => {
     useSettingsStore.getState().setSettings({ theme: 'dark' });
     renderApp();
+    await waitFor(() => {
+      expect(useKnowledgeBaseStore.getState().bindingLoaded).toBe(true);
+    });
     const shell = document.getElementById('gretta-app');
     expect(shell?.style.colorScheme).toBe('dark');
     expect(shell?.parentElement?.getAttribute('style')).toBeNull();
+  });
+
+  it('hydrates .docx knowledge-base bindings immediately on app boot without visiting Knowledge Base tab', async () => {
+    await getServices().office.setDocumentSetting(
+      KB_BINDING_KEY,
+      JSON.stringify(['col-alpha', 'col-beta']),
+    );
+    renderApp();
+    await waitFor(() => {
+      expect(useKnowledgeBaseStore.getState().bindingLoaded).toBe(true);
+    });
+    expect(useKnowledgeBaseStore.getState().boundCollectionIds).toEqual(['col-alpha', 'col-beta']);
   });
 
   it('toggles the history view and back', async () => {
