@@ -26,7 +26,7 @@ export const LIMITS = {
 const urlField = z
   .string()
   .trim()
-  .min(1, 'Enter the Ollama server URL.')
+  .min(1, 'Enter a server URL.')
   .refine((value) => {
     try {
       const { protocol } = new URL(value);
@@ -79,6 +79,7 @@ export const FIELD_SCHEMAS = {
     .min(5, 'Reserve at least 5%.')
     .max(60, 'Reserving more than 60% leaves too little room for context.'),
   kbEnabled: z.boolean(),
+  kbUrl: urlField,
   defaultEmbeddingModel: z.string(),
   litEnabled: z.boolean(),
   litSources: z.object({
@@ -136,6 +137,7 @@ export function toFormValues(settings: AppSettings): SettingsFormValues {
     seed: settings.seed === null ? '' : String(settings.seed),
     responseReservePct: settings.responseReservePct,
     kbEnabled: settings.kbEnabled,
+    kbUrl: settings.kbUrl,
     defaultEmbeddingModel: settings.defaultEmbeddingModel,
     visionModel: settings.visionModel ?? '',
     litEnabled: settings.litEnabled,
@@ -163,6 +165,8 @@ export function toPatch(
   switch (name) {
     case 'ollamaUrl':
       return { ollamaUrl: (parsed.data as string).trim() };
+    case 'kbUrl':
+      return { kbUrl: (parsed.data as string).trim() };
     case 'defaultModel': {
       const model = parsed.data as string;
       return { defaultModel: model === '' ? null : model };

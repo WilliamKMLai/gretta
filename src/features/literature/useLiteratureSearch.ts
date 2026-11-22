@@ -16,13 +16,7 @@
  */
 import { useCallback } from 'react';
 import { getServices } from '../../app/services';
-import {
-  approveQuery,
-  createCrossrefClient,
-  createOpenAlexClient,
-  describeCredibility,
-  queryText,
-} from '../../services/literature';
+import { approveQuery, describeCredibility, queryText } from '../../services/literature';
 import type { AssessedRecord } from '../../types/literature';
 import { useSettingsStore } from '../settings';
 import { useLiteratureStore } from './literature.store';
@@ -146,11 +140,10 @@ export function useLiteratureSearch(): UseLiteratureSearch {
     }
 
     const settings = useSettingsStore.getState();
-    const { ollama } = getServices();
+    const { ollama, literature } = getServices();
     setPhase('searching');
     setError(null);
 
-    const shared = { contactEmail: settings.litContactEmail, apiKey: settings.litOpenAlexKey };
     /*
      * Candidates fetched per source before ranking trims the list. Local
      * re-ranking is precision over a pool and cannot improve recall — if the
@@ -174,9 +167,9 @@ export function useLiteratureSearch(): UseLiteratureSearch {
       const descriptors = buildSourceDescriptors(
         approval.query,
         settings,
-        shared,
         fromYear,
         controller.signal,
+        literature,
       );
       if (descriptors.length === 0) {
         setError('No source is turned on. Enable at least one under Settings → Literature.');
@@ -218,8 +211,8 @@ export function useLiteratureSearch(): UseLiteratureSearch {
 
       // Enrichment. Absent when the toggle is off, which the badges render as
       // "not checked" rather than as absent signals (ADR-029).
-      const openAlexClient = settings.litSources.openalex ? createOpenAlexClient(shared) : null;
-      const crossref = settings.litVerification ? createCrossrefClient(shared) : null;
+      const openAlexClient = settings.litSources.openalex ? literature.openalex : null;
+      const crossref = settings.litVerification ? literature.crossref : null;
       if (crossref !== null) {
         sent.push({
           source: 'Crossref',

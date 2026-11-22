@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DeterministicEmbedder, EmbedUnreachableError, OllamaEmbedder } from './embedder.mts';
+import {
+  DeterministicEmbedder,
+  EmbedModelError,
+  EmbedUnreachableError,
+  OllamaEmbedder,
+} from './embedder.mts';
 
 describe('OllamaEmbedder and DeterministicEmbedder', () => {
   afterEach(() => {
@@ -62,6 +67,35 @@ describe('OllamaEmbedder and DeterministicEmbedder', () => {
 
     const pending = embedder.embed(['alpha'], controller.signal);
     await expect(pending).rejects.not.toBeInstanceOf(EmbedUnreachableError);
+  });
+
+  it('throws EmbedModelError on HTTP 404 (missing model) or HTTP 400 (non-embedding model)', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        text: () => Promise.resolve('model "nomic-embed-text:latest" not found'),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        text: () => Promise.resolve('{"error":"\\"llama3.1:8b\\" does not support embeddings"}'),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        text: () => Promise.resolve('internal failure'),
+      } as Response);
+
+    const missing = new OllamaEmbedder('nomic-embed-text:latest', 'http://127.0.0.1:11434');
+    await expect(missing.embed(['alpha'])).rejects.toBeInstanceOf(EmbedModelError);
+
+    const chatModel = new OllamaEmbedder('llama3.1:8b', 'http://127.0.0.1:11434');
+    await expect(chatModel.embed(['alpha'])).rejects.toBeInstanceOf(EmbedModelError);
+
+    await expect(missing.embed(['alpha'])).rejects.not.toBeInstanceOf(EmbedModelError);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 
   it('produces deterministic normalized vectors in offline mode', async () => {

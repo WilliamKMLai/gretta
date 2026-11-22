@@ -166,6 +166,14 @@ export interface OllamaGuidance {
   body: string;
 }
 
+function isMacProxyEndpoint(rawUrl: string): boolean {
+  try {
+    return new URL(rawUrl).port === '11435';
+  } catch {
+    return rawUrl.includes(':11435');
+  }
+}
+
 /**
  * Maps a failed Ollama call to the concrete next step (ARCHITECTURE.md §12.1;
  * the `describeError` mapping this file's header refers to). Kept here rather
@@ -180,6 +188,18 @@ export function describeOllamaError(
   const kind = error instanceof OllamaError ? error.kind : null;
   switch (kind) {
     case 'offline':
+      if (isMacProxyEndpoint(context.url)) {
+        return {
+          title: "GRETTA's Mac HTTPS proxy isn't reachable",
+          body: 'Start it with `pnpm start` (`pnpm dev:mac`) or `pnpm proxy`, or run `pnpm certs:install` if the certificate is not trusted.',
+        };
+      }
+      if (context.isMac && context.url.startsWith('http://')) {
+        return {
+          title: `Can't reach Ollama at ${context.url}`,
+          body: 'Start Ollama with `ollama serve`. Word on Mac also blocks plain HTTP — run `pnpm start` (or `pnpm proxy`) to connect via https://localhost:11435.',
+        };
+      }
       return {
         title: `Can't reach Ollama at ${context.url}`,
         body: 'Start it with `ollama serve` — the pane reconnects automatically.',
@@ -204,6 +224,17 @@ export function describeOllamaError(
       return {
         title: 'That model is not installed',
         body: 'Pull it first (`ollama pull <model>`), or pick another in Settings.',
+      };
+    case 'http':
+      if (error instanceof OllamaError && error.code === '502') {
+        return {
+          title: "Ollama isn't running (HTTPS proxy is up)",
+          body: 'Open the Ollama app or run `ollama serve` — the pane reconnects automatically.',
+        };
+      }
+      return {
+        title: 'Ollama returned an unexpected response',
+        body: error instanceof Error ? error.message : 'Check the server URL in Settings.',
       };
     default:
       return {

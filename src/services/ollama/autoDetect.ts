@@ -28,12 +28,39 @@ export interface ProbeResult {
 }
 
 /**
- * Tries the configured URL, then the Mac proxy.
+ * Returns the alternate local loopback Ollama endpoint when `configuredUrl` is
+ * one of GRETTA's two standard local addresses (`DIRECT_URL` ↔ `MAC_PROXY_URL`),
+ * or `null` for any custom host/port so user-configured remote servers are
+ * never rewritten.
+ */
+function alternateLoopbackUrl(configuredUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(configuredUrl);
+  } catch {
+    return null;
+  }
+  const isLoopback = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
+  if (!isLoopback || (parsed.pathname !== '/' && parsed.pathname !== '')) {
+    return null;
+  }
+  if (parsed.protocol === 'http:' && parsed.port === '11434') {
+    return MAC_PROXY_URL;
+  }
+  if (parsed.protocol === 'https:' && parsed.port === '11435') {
+    return DIRECT_URL;
+  }
+  return null;
+}
+
+/**
+ * Tries the configured URL, then the alternate loopback endpoint (`DIRECT_URL`
+ * ↔ `MAC_PROXY_URL`) when applicable.
  *
  * Deliberately tolerant about what counts as an answer: any HTTP response means
  * something is listening and speaking, which is the question being asked. A 404
  * from a misconfigured path is still evidence the address is right, and treating
- * it as failure would send the user to the proxy for the wrong reason.
+ * it as failure would send the user to the alternate endpoint for the wrong reason.
  */
 export async function findOllama(
   configuredUrl: string,
@@ -41,10 +68,9 @@ export async function findOllama(
 ): Promise<ProbeResult> {
   if (await probe(configuredUrl)) return { url: configuredUrl, changed: false };
 
-  // Only the proxy is worth a second attempt; anything else would be guessing
-  // at a user's network rather than working around a known platform rule.
-  if (configuredUrl !== MAC_PROXY_URL && (await probe(MAC_PROXY_URL))) {
-    return { url: MAC_PROXY_URL, changed: true };
+  const alternate = alternateLoopbackUrl(configuredUrl);
+  if (alternate !== null && alternate !== configuredUrl && (await probe(alternate))) {
+    return { url: alternate, changed: true };
   }
 
   return { url: null, changed: false };

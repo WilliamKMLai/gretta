@@ -13,7 +13,8 @@
  * user stopped paints over the one they wanted.
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { setServices } from '../../app/services';
+import { resetServices, setServices } from '../../app/services';
+import type { LiteratureServices } from '../../app/services';
 import type { OllamaClient } from '../../services/ollama';
 import type { AssessedRecord, LiteratureRecord } from '../../types/literature';
 import { useSettingsStore } from '../settings';
@@ -21,32 +22,41 @@ import { cacheKey, hashPassage, listEntries, writeCache } from './cache';
 import { useLiteratureStore } from './literature.store';
 import { useLiteratureSearch } from './useLiteratureSearch';
 
-const pubmedSpies = vi.hoisted(() => ({ searchDetailed: vi.fn() }));
-const openAlexSpies = vi.hoisted(() => ({ search: vi.fn(), enrich: vi.fn() }));
-const crossrefSpies = vi.hoisted(() => ({ searchPreprints: vi.fn(), lookupUpdates: vi.fn() }));
+const pubmedSpies = {
+  search: vi.fn<LiteratureServices['pubmed']['search']>(),
+  searchDetailed: vi.fn<LiteratureServices['pubmed']['searchDetailed']>(),
+};
+const openAlexSpies = {
+  search: vi.fn<LiteratureServices['openalex']['search']>(),
+  searchPreprints: vi.fn<LiteratureServices['openalex']['searchPreprints']>(),
+  enrich: vi.fn<LiteratureServices['openalex']['enrich']>(),
+};
+const crossrefSpies = {
+  search: vi.fn<LiteratureServices['crossref']['search']>(),
+  searchPreprints: vi.fn<LiteratureServices['crossref']['searchPreprints']>(),
+  lookupUpdates: vi.fn<LiteratureServices['crossref']['lookupUpdates']>(),
+};
 
-vi.mock('../../services/literature', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../services/literature')>();
+function stubLiterature(): LiteratureServices {
   return {
-    ...actual,
-    createPubMedClient: () => ({
+    pubmed: {
       id: 'pubmed',
-      search: vi.fn(),
+      search: pubmedSpies.search,
       searchDetailed: pubmedSpies.searchDetailed,
-    }),
-    createOpenAlexClient: () => ({
-      id: 'openalex',
+    },
+    openalex: {
       search: openAlexSpies.search,
+      searchPreprints: openAlexSpies.searchPreprints,
       enrich: openAlexSpies.enrich,
-    }),
-    createCrossrefClient: () => ({
+    },
+    crossref: {
       id: 'crossref',
-      search: vi.fn(),
+      search: crossrefSpies.search,
       searchPreprints: crossrefSpies.searchPreprints,
       lookupUpdates: crossrefSpies.lookupUpdates,
-    }),
+    },
   };
-});
+}
 
 function stubOllama(embed: OllamaClient['embed']): OllamaClient {
   return {
@@ -127,12 +137,21 @@ beforeEach(() => {
   window.localStorage.clear();
   useSettingsStore.setState(initialSettings, true);
   useLiteratureStore.setState(initialLiterature, true);
+  pubmedSpies.search.mockReset();
   pubmedSpies.searchDetailed.mockReset();
   openAlexSpies.search.mockReset();
   openAlexSpies.enrich.mockReset().mockResolvedValue(new Map());
+  crossrefSpies.search.mockReset();
   crossrefSpies.searchPreprints.mockReset();
   crossrefSpies.lookupUpdates.mockReset().mockResolvedValue(new Map());
-  setServices({ ollama: stubOllama((_model, input) => Promise.resolve(input.map(() => [1, 0]))) });
+  setServices({
+    ollama: stubOllama((_model, input) => Promise.resolve(input.map(() => [1, 0]))),
+    literature: stubLiterature(),
+  });
+});
+
+afterEach(() => {
+  resetServices();
 });
 
 describe('useLiteratureSearch().search', () => {
@@ -171,6 +190,29 @@ describe('useLiteratureSearch().search', () => {
     const state = useLiteratureStore.getState();
     expect(state.phase).toBe('done');
     expect(state.results.map((entry) => entry.record.id)).toEqual(['fresh-1']);
+  });
+
+  it('reuses the composition-root Crossref and OpenAlex clients across preprints, enrichment, and retraction checks', async () => {
+    useSettingsStore.setState({
+      litEnabled: true,
+      litSources: { pubmed: false, biorxiv: true, medrxiv: true, openalex: true },
+      litVerification: true,
+      litResultsPerSource: 20,
+    });
+    useLiteratureStore.setState({ draft: 'boltzgen', passage: 'the selected passage' });
+
+    crossrefSpies.searchPreprints.mockResolvedValue([freshRecord]);
+    openAlexSpies.search.mockResolvedValue([]);
+
+    const { result } = renderHook(() => useLiteratureSearch());
+    await act(async () => {
+      await result.current.search();
+    });
+
+    expect(crossrefSpies.searchPreprints).toHaveBeenCalledTimes(2);
+    expect(crossrefSpies.lookupUpdates).toHaveBeenCalledTimes(1);
+    expect(openAlexSpies.search).toHaveBeenCalledTimes(1);
+    expect(openAlexSpies.enrich).toHaveBeenCalledTimes(1);
   });
 });
 

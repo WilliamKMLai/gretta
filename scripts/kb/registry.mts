@@ -21,10 +21,14 @@ import type { SqliteStore } from './store.sqlite.mts';
 /** Coalescing window for watcher events (editors write repeatedly per save). */
 export const WATCH_DEBOUNCE_MS = 750;
 
+/** Background probe interval while ≥1 collection is paused in `ollama-unreachable`. */
+export const OLLAMA_RECOVERY_INTERVAL_MS = 15_000;
+
 interface Entry {
   indexer: CollectionIndexer;
   watchers: FSWatcher[];
   timer: NodeJS.Timeout | null;
+  unsubscribeProgress: () => void;
 }
 
 export class CollectionRegistry {
@@ -33,6 +37,9 @@ export class CollectionRegistry {
   private readonly defaults: QueryDefaults;
   private readonly ollamaUrl: string;
   private readonly watchEnabled: boolean;
+  private recoveryTimer: NodeJS.Timeout | null = null;
+  private probingRecovery = false;
+  private closed = false;
 
   constructor(store: SqliteStore, defaults: QueryDefaults, ollamaUrl: string, watchEnabled = true) {
     this.store = store;
@@ -40,23 +47,30 @@ export class CollectionRegistry {
     this.ollamaUrl = ollamaUrl;
     this.watchEnabled = watchEnabled;
     for (const row of store.listCollections()) {
-      this.entries.set(row.id, {
-        indexer: new CollectionIndexer(
-          {
-            id: row.id,
-            name: row.name,
-            folders: row.folders,
-            embeddingModel: row.embeddingModel,
-            indexFigures: row.indexFigures,
-          },
-          store,
-          defaults,
-          ollamaUrl,
-        ),
-        watchers: [],
-        timer: null,
-      });
+      this.entries.set(
+        row.id,
+        this.createEntry({
+          id: row.id,
+          name: row.name,
+          folders: row.folders,
+          embeddingModel: row.embeddingModel,
+          indexFigures: row.indexFigures,
+        }),
+      );
     }
+  }
+
+  private createEntry(config: CollectionConfig): Entry {
+    const indexer = new CollectionIndexer(config, this.store, this.defaults, this.ollamaUrl);
+    const unsubscribeProgress = indexer.onProgress((event) => {
+      if (event.type === 'phase') this.syncRecoveryTimer();
+    });
+    return {
+      indexer,
+      watchers: [],
+      timer: null,
+      unsubscribeProgress,
+    };
   }
 
   list(): CollectionStatus[] {
@@ -69,6 +83,7 @@ export class CollectionRegistry {
 
   /** Restarts watching + a background index pass for every restored collection. */
   resumeAll(): void {
+    this.closed = false;
     for (const [id, entry] of this.entries) {
       this.arm(id);
       entry.indexer.reindex().catch((error: unknown) => {
@@ -79,13 +94,10 @@ export class CollectionRegistry {
 
   /** Creates or updates a collection, then indexes it (incrementally). */
   async upsert(config: CollectionConfig): Promise<CollectionStatus> {
+    this.closed = false;
     let entry = this.entries.get(config.id);
     if (entry === undefined) {
-      entry = {
-        indexer: new CollectionIndexer(config, this.store, this.defaults, this.ollamaUrl),
-        watchers: [],
-        timer: null,
-      };
+      entry = this.createEntry(config);
       this.entries.set(config.id, entry);
     }
     await entry.indexer.setConfig(config);
@@ -97,15 +109,26 @@ export class CollectionRegistry {
   delete(id: string): boolean {
     const entry = this.entries.get(id);
     if (entry === undefined) return false;
+    entry.unsubscribeProgress();
     entry.indexer.cancel();
     this.disarm(entry);
     this.store.deleteCollection(id);
     this.entries.delete(id);
+    this.syncRecoveryTimer();
     return true;
   }
 
   onProgress(id: string, listener: (event: IndexProgressEvent) => void): (() => void) | null {
     return this.entries.get(id)?.indexer.onProgress(listener) ?? null;
+  }
+
+  /** A figure's pixels from one collection, rendered on first use (ADR-036). */
+  async figureImage(
+    collectionId: string,
+    figureId: string,
+    visionModel: string,
+  ): Promise<FigureImageResult | null> {
+    return (await this.get(collectionId)?.figureImage(figureId, visionModel)) ?? null;
   }
 
   /**
@@ -123,15 +146,6 @@ export class CollectionRegistry {
    * it never triggered an embed call; letting one lead a group would load a
    * cold embedding model to produce a vector nothing consumes.
    */
-  /** A figure's pixels from one collection, rendered on first use (ADR-036). */
-  async figureImage(
-    collectionId: string,
-    figureId: string,
-    visionModel: string,
-  ): Promise<FigureImageResult | null> {
-    return (await this.get(collectionId)?.figureImage(figureId, visionModel)) ?? null;
-  }
-
   async query(collectionIds: string[], text: string, k?: number): Promise<RetrievedChunk[]> {
     const limit = k ?? this.defaults.topK;
     if (text.trim() === '') return [];
@@ -165,10 +179,74 @@ export class CollectionRegistry {
   }
 
   closeAll(): void {
+    this.closed = true;
+    if (this.recoveryTimer !== null) {
+      clearInterval(this.recoveryTimer);
+      this.recoveryTimer = null;
+    }
     for (const entry of this.entries.values()) {
+      entry.unsubscribeProgress();
       entry.indexer.cancel();
       this.disarm(entry);
     }
+  }
+
+  /**
+   * Arms the 15s background recovery poll only while ≥1 collection is paused in
+   * `ollama-unreachable`, and clears it as soon as none remain.
+   */
+  private syncRecoveryTimer(): void {
+    const anyUnreachable =
+      !this.closed &&
+      [...this.entries.values()].some(
+        (entry) => entry.indexer.currentPhase === 'ollama-unreachable',
+      );
+    if (anyUnreachable) {
+      if (this.recoveryTimer === null) {
+        this.recoveryTimer = setInterval(() => {
+          void this.probeOllamaRecovery();
+        }, OLLAMA_RECOVERY_INTERVAL_MS);
+        this.recoveryTimer.unref();
+      }
+    } else if (this.recoveryTimer !== null) {
+      clearInterval(this.recoveryTimer);
+      this.recoveryTimer = null;
+    }
+  }
+
+  private isClosed(): boolean {
+    return this.closed;
+  }
+
+  private async probeOllamaRecovery(): Promise<void> {
+    if (this.probingRecovery || this.isClosed()) return;
+    const anyPaused = [...this.entries.values()].some(
+      (entry) => entry.indexer.currentPhase === 'ollama-unreachable',
+    );
+    if (!anyPaused) {
+      this.syncRecoveryTimer();
+      return;
+    }
+    this.probingRecovery = true;
+    try {
+      const response = await fetch(`${this.ollamaUrl.replace(/\/$/, '')}/api/version`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (!response.ok || this.isClosed()) return;
+    } catch {
+      return;
+    } finally {
+      this.probingRecovery = false;
+    }
+
+    for (const [id, entry] of this.entries) {
+      if (entry.indexer.currentPhase !== 'ollama-unreachable') continue;
+      entry.indexer.reindex().catch((error: unknown) => {
+        console.error(`[gretta-kb] Recovery reindex failed for "${id}": ${String(error)}`);
+      });
+    }
+    this.syncRecoveryTimer();
   }
 
   /** (Re)installs debounced watchers for a collection's folders. */

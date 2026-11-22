@@ -91,7 +91,7 @@ async function loadTlsOptions() {
   try {
     const mod = await import('office-addin-dev-certs');
     const devCerts = mod.default ?? mod;
-    const { cert, key, ca } = await devCerts.getHttpsServerOptions();
+    const { cert, key, ca } = await devCerts.getHttpsServerOptions(365);
     return ca ? { cert, key, ca } : { cert, key };
   } catch (error) {
     if (existsSync(certPath) && existsSync(keyPath)) {
