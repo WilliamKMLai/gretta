@@ -50,8 +50,11 @@ function renderCard(collection: CollectionStatus): void {
 }
 
 describe('CollectionCard', () => {
-  it('renders no warning for a collection under the ceiling', () => {
+  it('renders no warning for a collection under the ceiling and uses semantic h3 heading', () => {
     renderCard(baseCollection);
+    expect(
+      screen.getByRole('heading', { level: 3, name: 'Reference library' }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByText(/past the size the fast index is tuned for/i),
     ).not.toBeInTheDocument();

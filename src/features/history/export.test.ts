@@ -43,6 +43,30 @@ describe('recordToMarkdown', () => {
     expect(md).toContain('42 tokens');
   });
 
+  it('includes contextExcerpt with truncation disclosure when captured', () => {
+    const withExcerpt = recordToMarkdown({
+      ...record,
+      contextSource: 'selection',
+      contextExcerpt: {
+        text: 'Opening sentence of selected manuscript text',
+        totalChars: 2400,
+      },
+    });
+    expect(withExcerpt).toContain('## Context (selection)');
+    expect(withExcerpt).toContain('Opening sentence of selected manuscript text…');
+    expect(withExcerpt).toContain('_(opening of 2,400 characters)_');
+
+    const untruncated = recordToMarkdown({
+      ...record,
+      contextExcerpt: {
+        text: 'Short passage.',
+        totalChars: 14,
+      },
+    });
+    expect(untruncated).toContain('## Context\n\nShort passage.');
+    expect(untruncated).not.toContain('opening of');
+  });
+
   it('omits the sources section when nothing was retrieved', () => {
     const withoutSources: GenerationRecord = { ...record };
     delete withoutSources.sources;

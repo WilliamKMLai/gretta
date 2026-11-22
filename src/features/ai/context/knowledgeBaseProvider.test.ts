@@ -6,7 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setServices } from '../../../app/services';
 import type { KnowledgeBaseClient } from '../../../services/knowledgebase';
 import type { RetrievedChunk } from '../../../types/knowledgebase';
-import { createKnowledgeBaseProvider, formatChunks } from './knowledgeBaseProvider';
+import {
+  MAX_QUERY_CONTEXT_CHARS,
+  buildRetrievalQuery,
+  createKnowledgeBaseProvider,
+  formatChunks,
+} from './knowledgeBaseProvider';
 
 const chunk = (over: Partial<RetrievedChunk> = {}): RetrievedChunk => ({
   collectionId: 'refs',
@@ -31,7 +36,8 @@ function stubKb(query: KnowledgeBaseClient['query']): void {
   setServices({ kb });
 }
 
-const request = { query: 'why is it green', vars: {}, signal: new AbortController().signal };
+const signal = new AbortController().signal;
+const request = { query: 'why is it green', vars: {}, signal };
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -50,6 +56,68 @@ describe('formatChunks', () => {
   });
 });
 
+describe('buildRetrievalQuery', () => {
+  it('uses selection or paragraph when query is empty (selection/paragraph-only built-ins)', () => {
+    expect(
+      buildRetrievalQuery({
+        query: '   ',
+        vars: { selection: 'ATP synthase catalytic turnover increased twofold.' },
+        signal,
+      }),
+    ).toBe('ATP synthase catalytic turnover increased twofold.');
+
+    expect(
+      buildRetrievalQuery({
+        query: '',
+        vars: { paragraph: 'Paragraph prose from manuscript.' },
+        signal,
+      }),
+    ).toBe('Paragraph prose from manuscript.');
+  });
+
+  it('combines draft query with selection on deictic selection prompts', () => {
+    expect(
+      buildRetrievalQuery({
+        query: '  Support this claim with our data  ',
+        vars: { selection: 'Mitochondrial membrane potential dropped by 42%.' },
+        signal,
+      }),
+    ).toBe('Support this claim with our data\n\nMitochondrial membrane potential dropped by 42%.');
+  });
+
+  it('caps selection/paragraph context at MAX_QUERY_CONTEXT_CHARS on a word boundary', () => {
+    const longSelection = 'abcdef '.repeat(250); // 1 750 chars, 7 chars per word+space
+    const built = buildRetrievalQuery({
+      query: '',
+      vars: { selection: longSelection },
+      signal,
+    });
+    expect(built.length).toBeLessThanOrEqual(MAX_QUERY_CONTEXT_CHARS);
+    expect(built.endsWith('abcdef')).toBe(true);
+  });
+
+  it('falls back to opening 1,200 chars of document ONLY when query is empty', () => {
+    const longDoc = 'manuscript '.repeat(200);
+    const fallback = buildRetrievalQuery({
+      query: '   ',
+      vars: { document: longDoc },
+      signal,
+    });
+    expect(fallback.length).toBeGreaterThan(0);
+    expect(fallback.length).toBeLessThanOrEqual(MAX_QUERY_CONTEXT_CHARS);
+    expect(fallback.endsWith('manuscript')).toBe(true);
+
+    // Explicit query with Whole document context is NOT diluted by document opening
+    expect(
+      buildRetrievalQuery({
+        query: 'What buffer molarity did we use?',
+        vars: { document: longDoc },
+        signal,
+      }),
+    ).toBe('What buffer molarity did we use?');
+  });
+});
+
 describe('createKnowledgeBaseProvider', () => {
   it('returns a labeled block with provenance when chunks come back', async () => {
     stubKb(() => Promise.resolve([chunk()]));
@@ -59,6 +127,26 @@ describe('createKnowledgeBaseProvider', () => {
     }).provide(request);
     expect(block?.providerId).toBe('knowledge-base');
     expect(block?.text).toContain('paper.pdf, p. 3');
+    expect(block?.sources).toHaveLength(1);
+  });
+
+  it('retrieves against selection when draft is empty (built-in templates)', async () => {
+    const query = vi.fn<KnowledgeBaseClient['query']>(() => Promise.resolve([chunk()]));
+    stubKb(query);
+    const block = await createKnowledgeBaseProvider({
+      enabled: true,
+      collectionIds: ['refs'],
+    }).provide({
+      query: '',
+      vars: { selection: 'Selected hypothesis paragraph' },
+      signal,
+    });
+    expect(query).toHaveBeenCalledWith(
+      'Selected hypothesis paragraph',
+      ['refs'],
+      undefined,
+      signal,
+    );
     expect(block?.sources).toHaveLength(1);
   });
 
@@ -84,7 +172,7 @@ describe('createKnowledgeBaseProvider', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
-  it('contributes nothing for an empty prompt', async () => {
+  it('contributes nothing when both prompt and document context are empty', async () => {
     stubKb(() => Promise.resolve([chunk()]));
     const block = await createKnowledgeBaseProvider({
       enabled: true,

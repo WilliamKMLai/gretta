@@ -1,6 +1,6 @@
 /**
  * Persistence schema for generation history (ARCHITECTURE.md §6, §13.2;
- * ADR-021).
+ * ADR-021, ADR-036).
  *
  * The `.transform()` steps rebuild domain objects with conditional spreads so
  * optional fields are truly absent (not `undefined`) — required under
@@ -9,6 +9,7 @@
 import { z } from 'zod';
 import type { ZodType } from 'zod';
 import type { GenerationRecord } from '../../types/domain';
+import type { RetrievedChunk } from '../../types/knowledgebase';
 
 const generationStatsSchema = z.object({
   totalDurationMs: z.number(),
@@ -17,13 +18,34 @@ const generationStatsSchema = z.object({
   tokensPerSecond: z.number(),
 });
 
-const retrievedChunkSchema = z.object({
-  collectionId: z.string(),
-  source: z.string(),
-  locator: z.object({ page: z.number().nullable(), paragraph: z.number().nullable() }),
+const contextExcerptSchema = z.object({
   text: z.string(),
-  score: z.number(),
+  totalChars: z.number(),
 });
+
+const retrievedFigureSchema = z.object({
+  id: z.string(),
+  caption: z.string(),
+  described: z.boolean(),
+});
+
+const retrievedChunkSchema = z
+  .object({
+    collectionId: z.string(),
+    source: z.string(),
+    locator: z.object({ page: z.number().nullable(), paragraph: z.number().nullable() }),
+    text: z.string(),
+    score: z.number(),
+    figure: retrievedFigureSchema.optional(),
+  })
+  .transform((chunk): RetrievedChunk => ({
+    collectionId: chunk.collectionId,
+    source: chunk.source,
+    locator: chunk.locator,
+    text: chunk.text,
+    score: chunk.score,
+    ...(chunk.figure !== undefined ? { figure: chunk.figure } : {}),
+  }));
 
 const appliedActionSchema = z.object({
   kind: z.enum(['insert', 'replace', 'append', 'comment']),
@@ -41,6 +63,7 @@ const generationRecordSchema = z
     templateId: z.string().optional(),
     templateName: z.string().optional(),
     contextSource: z.enum(['none', 'selection', 'paragraph', 'document']).optional(),
+    contextExcerpt: contextExcerptSchema.optional(),
     stats: generationStatsSchema.optional(),
     sources: z.array(retrievedChunkSchema).optional(),
     applied: appliedActionSchema.optional(),
@@ -55,6 +78,7 @@ const generationRecordSchema = z
     ...(value.templateId !== undefined ? { templateId: value.templateId } : {}),
     ...(value.templateName !== undefined ? { templateName: value.templateName } : {}),
     ...(value.contextSource !== undefined ? { contextSource: value.contextSource } : {}),
+    ...(value.contextExcerpt !== undefined ? { contextExcerpt: value.contextExcerpt } : {}),
     ...(value.stats !== undefined ? { stats: value.stats } : {}),
     ...(value.sources !== undefined ? { sources: value.sources } : {}),
     ...(value.applied !== undefined ? { applied: value.applied } : {}),

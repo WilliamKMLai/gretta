@@ -1,10 +1,10 @@
 /**
  * Knowledge-base context provider (ARCHITECTURE.md §16; DECISIONS.md ADR-020).
  *
- * The RAG half of the pipeline: given the user's prompt as a retrieval query,
- * ask the companion for the top-k chunks from the collections BOUND TO THE OPEN
- * DOCUMENT, and return them as one labeled block plus the provenance the
- * response view cites.
+ * The RAG half of the pipeline: given the user's prompt and/or active document
+ * selection/paragraph as a retrieval query, ask the companion for the top-k
+ * chunks from the collections BOUND TO THE OPEN DOCUMENT, and return them as
+ * one labeled block plus the provenance the response view cites.
  *
  * Everything here is best-effort by design. Disabled feature, no binding, a
  * companion that isn't running, an empty index — all return null, which the
@@ -15,6 +15,12 @@ import type { ContextBlock, ContextProvider, ContextRequest } from './provider';
 
 /** Label shown above the injected block and in the sources list. */
 export const KB_BLOCK_LABEL = 'Excerpts from your knowledge base';
+
+/**
+ * Maximum document-context characters appended to the retrieval query so local
+ * embedding windows (~512–2 048 tokens) stay focused rather than diluted.
+ */
+export const MAX_QUERY_CONTEXT_CHARS = 1_200;
 
 export interface KnowledgeBaseProviderOptions {
   /** Master switch (settings.kbEnabled). */
@@ -47,6 +53,44 @@ export const EXCERPT_PREAMBLE =
   'Prefer these over your own general knowledge; they may contain unpublished ' +
   'or more recent work. If they do not answer the question, say so rather than ' +
   'answering from general knowledge without noting it.';
+
+function capAtWordBoundary(raw: string, maxChars: number = MAX_QUERY_CONTEXT_CHARS): string {
+  const normalized = raw.replace(/\s+/gu, ' ').trim();
+  if (normalized === '' || normalized.length <= maxChars) return normalized;
+  const clipped = normalized.slice(0, maxChars);
+  if (normalized[maxChars] === ' ') return clipped.trimEnd();
+  const lastSpace = clipped.lastIndexOf(' ');
+  return lastSpace > 0 ? clipped.slice(0, lastSpace).trimEnd() : clipped;
+}
+
+/**
+ * Builds the composite retrieval query sent to the KB companion:
+ *  - combines `request.query.trim()` with word-boundary-capped
+ *    `request.vars.selection ?? request.vars.paragraph` (`MAX_QUERY_CONTEXT_CHARS`),
+ *    so selection/paragraph-only built-ins (`draft === ''`) and deictic prompts
+ *    ("Support this claim with our data") retrieve relevant excerpts;
+ *  - falls back to the opening `MAX_QUERY_CONTEXT_CHARS` of `request.vars.document`
+ *    only when `query` (and selection/paragraph) is empty.
+ */
+export function buildRetrievalQuery(request: ContextRequest): string {
+  const query = request.query.trim();
+  const rawLocal =
+    request.vars.selection !== undefined && request.vars.selection.trim() !== ''
+      ? request.vars.selection
+      : (request.vars.paragraph ?? '');
+  const localContext = capAtWordBoundary(rawLocal);
+
+  if (query !== '' && localContext !== '') {
+    return `${query}\n\n${localContext}`;
+  }
+  if (query !== '') {
+    return query;
+  }
+  if (localContext !== '') {
+    return localContext;
+  }
+  return capAtWordBoundary(request.vars.document ?? '');
+}
 
 /**
  * Formats retrieved chunks for the prompt. Each excerpt is labeled with its
@@ -83,7 +127,7 @@ export function createKnowledgeBaseProvider(
     id: 'knowledge-base',
     async provide(request: ContextRequest): Promise<ContextBlock | null> {
       if (!options.enabled || options.collectionIds.length === 0) return null;
-      const query = request.query.trim();
+      const query = buildRetrievalQuery(request);
       if (query === '') return null;
 
       // A retrieval failure must never break generation (ADR-020): the

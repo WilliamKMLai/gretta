@@ -2,10 +2,11 @@
  * Generation record → Markdown / JSON (ADR-021).
  *
  * Pure functions; the download itself goes through utils/download. Exports
- * include the retrieved sources, because a result without its provenance is
- * exactly what makes RAG output hard to trust later.
+ * include the retrieved sources and captured document excerpt, because a result
+ * without its provenance is what makes RAG output hard to trust later.
  */
 import type { GenerationRecord } from '../../types/domain';
+import { isTruncated } from './contextExcerpt';
 
 function citation(chunk: NonNullable<GenerationRecord['sources']>[number]): string {
   if (chunk.locator.page !== null) return `${chunk.source}, p. ${String(chunk.locator.page)}`;
@@ -28,11 +29,29 @@ export function recordToMarkdown(record: GenerationRecord): string {
     '',
     record.prompt === '' ? '_(no prompt text)_' : record.prompt,
     '',
-    '## Response',
-    '',
-    record.response === '' ? '_(no response)_' : record.response,
-    '',
   ];
+
+  if (record.contextExcerpt !== undefined) {
+    const contextHeading =
+      record.contextSource !== undefined && record.contextSource !== 'none'
+        ? `## Context (${record.contextSource})`
+        : '## Context';
+    const truncated = isTruncated(record.contextExcerpt);
+    lines.push(
+      contextHeading,
+      '',
+      truncated ? `${record.contextExcerpt.text}…` : record.contextExcerpt.text,
+      '',
+    );
+    if (truncated) {
+      lines.push(
+        `_(opening of ${record.contextExcerpt.totalChars.toLocaleString()} characters)_`,
+        '',
+      );
+    }
+  }
+
+  lines.push('## Response', '', record.response === '' ? '_(no response)_' : record.response, '');
 
   if (record.sources !== undefined && record.sources.length > 0) {
     lines.push('## Sources', '');

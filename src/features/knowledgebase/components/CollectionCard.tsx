@@ -51,7 +51,7 @@ const useStyles = makeStyles({
   },
   cardBound: { border: `1px solid ${tokens.colorBrandStroke1}` },
   headerRow: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS },
-  grow: { flexGrow: 1, minWidth: 0 },
+  grow: { flexGrow: 1, minWidth: 0, margin: 0 },
   stats: {
     display: 'flex',
     flexWrap: 'wrap',
@@ -94,7 +94,9 @@ export function CollectionCard({
   return (
     <div className={bound ? `${styles.card} ${styles.cardBound}` : styles.card}>
       <div className={styles.headerRow}>
-        <Body1Strong className={styles.grow}>{collection.name}</Body1Strong>
+        <Body1Strong as="h3" className={styles.grow}>
+          {collection.name}
+        </Body1Strong>
         {editing ? null : (
           <>
             <Tooltip content="Edit name, folders, embedding model, or figures" relationship="label">

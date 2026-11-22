@@ -8,5 +8,10 @@ export {
   useKnowledgeBaseStore,
   type KnowledgeBaseState,
 } from './knowledgebase.store';
-export { useDocumentBinding, type UseDocumentBindingResult } from './useDocumentBinding';
+export {
+  ensureDocumentBinding,
+  useDocumentBinding,
+  type UseDocumentBindingResult,
+} from './useDocumentBinding';
+export { KbBindingChip, type KbBindingChipProps } from './components/KbBindingChip';
 export { KnowledgeBasePanel } from './components/KnowledgeBasePanel';

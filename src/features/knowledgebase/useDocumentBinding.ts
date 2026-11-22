@@ -27,6 +27,56 @@ function parseIds(raw: string | null): string[] {
   }
 }
 
+let inflight: { office: unknown; token: object; promise: Promise<string[]> } | null = null;
+
+/**
+ * Idempotently hydrates the open document's KB collection binding from Office
+ * document settings. Safe to call at app boot, from `KbBindingChip`, and before
+ * RAG retrieval in `useGeneration`: concurrent callers share one read per
+ * Office host, and settled bindings return immediately.
+ */
+export async function ensureDocumentBinding(): Promise<string[]> {
+  const current = useKnowledgeBaseStore.getState();
+  if (current.bindingLoaded) return current.boundCollectionIds;
+
+  const office = getServices().office;
+  if (inflight?.office === office) return inflight.promise;
+
+  const token = {};
+  const promise = (async (): Promise<string[]> => {
+    try {
+      let raw = await office.getDocumentSetting(KB_BINDING_KEY);
+      // A document bound by the pre-rebrand build (ADR-024).
+      raw ??= await office.getDocumentSetting(LEGACY_KB_BINDING_KEY);
+      const ids = parseIds(raw);
+      if (getServices().office === office) {
+        const store = useKnowledgeBaseStore.getState();
+        if (!store.bindingLoaded) {
+          const unchanged =
+            ids.length === store.boundCollectionIds.length &&
+            ids.every((id, index) => id === store.boundCollectionIds[index]);
+          if (!unchanged) {
+            store.setBinding(ids);
+          }
+          store.markBindingLoaded();
+        }
+        return useKnowledgeBaseStore.getState().boundCollectionIds;
+      }
+      return ids;
+    } catch {
+      if (getServices().office === office) {
+        useKnowledgeBaseStore.getState().markBindingLoaded();
+      }
+      return useKnowledgeBaseStore.getState().boundCollectionIds;
+    } finally {
+      if (inflight?.token === token) inflight = null;
+    }
+  })();
+
+  inflight = { office, token, promise };
+  return promise;
+}
+
 export interface UseDocumentBindingResult {
   boundCollectionIds: string[];
   bindingLoaded: boolean;
@@ -39,25 +89,17 @@ export function useDocumentBinding(): UseDocumentBindingResult {
   const bindingLoaded = useKnowledgeBaseStore((state) => state.bindingLoaded);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      let raw = await getServices().office.getDocumentSetting(KB_BINDING_KEY);
-      // A document bound by the pre-rebrand build (ADR-024).
-      raw ??= await getServices().office.getDocumentSetting(LEGACY_KB_BINDING_KEY);
-      if (controller.signal.aborted) return; // document/pane closed mid-read
-      const store = useKnowledgeBaseStore.getState();
-      store.setBinding(parseIds(raw));
-      store.markBindingLoaded();
-    })();
-    return () => {
-      controller.abort();
-    };
-  }, []);
+    if (!bindingLoaded) {
+      void ensureDocumentBinding();
+    }
+  }, [bindingLoaded]);
 
   const toggleCollection = useCallback(async (id: string, bound: boolean): Promise<void> => {
     const current = useKnowledgeBaseStore.getState().boundCollectionIds;
     const next = bound ? [...new Set([...current, id])] : current.filter((value) => value !== id);
-    useKnowledgeBaseStore.getState().setBinding(next);
+    const store = useKnowledgeBaseStore.getState();
+    store.setBinding(next);
+    store.markBindingLoaded();
     await getServices().office.setDocumentSetting(
       KB_BINDING_KEY,
       next.length === 0 ? null : JSON.stringify(next),
