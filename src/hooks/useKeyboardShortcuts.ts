@@ -16,12 +16,18 @@ export interface ShortcutHandlers {
   onInsert?: () => void;
 }
 
+const OVERLAY_SELECTOR = '[role="dialog"], [role="listbox"], [role="menu"]';
+
 export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
   const ref = useRef(handlers);
   ref.current = handlers;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest(OVERLAY_SELECTOR) !== null) {
+        return;
+      }
       const mod = event.metaKey || event.ctrlKey;
       if (mod && !event.shiftKey && event.key === 'Enter' && ref.current.onGenerate) {
         event.preventDefault();

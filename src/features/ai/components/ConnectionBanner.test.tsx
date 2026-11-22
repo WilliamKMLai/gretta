@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { initServices, setServices } from '../../../app/services';
 import type { HostInfo } from '../../../services/office';
@@ -76,5 +78,37 @@ describe('ConnectionBanner', () => {
     render(wrap(<ConnectionBanner platform="Mac" />));
     expect(await screen.findByText('Word on Mac blocks plain-HTTP requests')).toBeInTheDocument();
     expect(screen.getByText(/pnpm proxy/)).toBeInTheDocument();
+  });
+
+  it('focuses the target view heading after clicking Open settings', async () => {
+    const user = userEvent.setup();
+    setServices({
+      ollama: stubClient(() => Promise.reject(new OllamaError('offline', 'connection refused'))),
+    });
+
+    function Harness(): ReactElement {
+      const [settingsOpen, setSettingsOpen] = useState(false);
+      return (
+        <main>
+          {settingsOpen ? (
+            <h2 tabIndex={-1}>Settings</h2>
+          ) : (
+            <ConnectionBanner
+              platform="PC"
+              onOpenSettings={() => {
+                setSettingsOpen(true);
+              }}
+            />
+          )}
+        </main>
+      );
+    }
+
+    render(wrap(<Harness />));
+    await user.click(await screen.findByRole('button', { name: 'Open settings' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Settings' })).toHaveFocus();
+    });
   });
 });

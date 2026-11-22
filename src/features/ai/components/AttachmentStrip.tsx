@@ -36,7 +36,16 @@ const useStyles = makeStyles({
     lineHeight: 0,
   },
   thumb: { width: '3.5rem', height: '3.5rem', objectFit: 'cover', display: 'block' },
-  remove: { position: 'absolute', top: 0, right: 0, minWidth: 'auto', padding: '2px' },
+  remove: {
+    position: 'absolute',
+    top: '2px',
+    right: '2px',
+    minWidth: '24px',
+    minHeight: '24px',
+    padding: '2px',
+    backgroundColor: tokens.colorNeutralBackgroundAlpha2,
+    borderRadius: tokens.borderRadiusCircular,
+  },
   dimmed: { opacity: 0.5 },
 });
 

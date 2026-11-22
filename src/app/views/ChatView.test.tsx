@@ -1,0 +1,168 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { FluentProvider, Toaster, webLightTheme } from '@fluentui/react-components';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
+import { APP_TOASTER_ID } from '../../components/toaster';
+import { abortActiveGeneration, useAttachmentsStore, useStreamStore } from '../../features/ai';
+import { useHistoryStore } from '../../features/history';
+import { usePromptsStore } from '../../features/prompts';
+import { useSettingsStore } from '../../features/settings';
+import type { HostInfo } from '../../services/office';
+import type { ChatRequest, OllamaClient, StreamEvent } from '../../services/ollama';
+import { initServices, setServices } from '../services';
+import { useUiStore } from '../ui.store';
+import { ChatView } from './ChatView';
+
+const BROWSER_HOST: HostInfo = { available: false, host: 'unknown', platform: 'unknown' };
+
+const initialUi = useUiStore.getState();
+const initialSettings = useSettingsStore.getState();
+const initialPrompts = usePromptsStore.getState();
+const initialHistory = useHistoryStore.getState();
+const initialStream = useStreamStore.getState();
+
+function makeChatClient(requests: ChatRequest[], responseText = 'Generated result.'): OllamaClient {
+  return {
+    health: () => Promise.resolve({ version: '0.9.9' }),
+    listModels: () => Promise.resolve([]),
+    showModel: () =>
+      Promise.resolve({
+        family: 'llama',
+        parameterSize: '8.0B',
+        quantizationLevel: 'Q4_K_M',
+        format: 'gguf',
+        capabilities: ['completion'],
+        contextLength: 4096,
+      }),
+    embed: () => Promise.resolve([]),
+    async *chat(req: ChatRequest): AsyncIterable<StreamEvent> {
+      await Promise.resolve();
+      requests.push(req);
+      yield { type: 'token', content: responseText };
+      yield {
+        type: 'done',
+        stats: {
+          totalDurationMs: 100,
+          evalCount: 4,
+          promptEvalCount: 8,
+          tokensPerSecond: 40,
+        },
+      };
+    },
+    generate: () => {
+      throw new Error('unused');
+    },
+  };
+}
+
+function renderChatView(): ReturnType<typeof render> {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    (
+      <FluentProvider theme={webLightTheme}>
+        <QueryClientProvider client={queryClient}>
+          <Toaster toasterId={APP_TOASTER_ID} />
+          <ChatView hostInfo={BROWSER_HOST} />
+        </QueryClientProvider>
+      </FluentProvider>
+    ) as ReactElement,
+  );
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  abortActiveGeneration();
+  useAttachmentsStore.getState().clear();
+  useUiStore.setState(initialUi, true);
+  useSettingsStore.setState({ ...initialSettings, defaultModel: 'llama3.1:8b' }, true);
+  usePromptsStore.setState(initialPrompts, true);
+  useHistoryStore.setState(initialHistory, true);
+  useStreamStore.setState(initialStream, true);
+});
+
+afterEach(() => {
+  initServices(BROWSER_HOST);
+});
+
+describe('ChatView', () => {
+  it('renders selected template description via aria-describedby and updates placeholder when !usesInput', () => {
+    usePromptsStore.getState().setSelectedPrompt('builtin:proofreading');
+    renderChatView();
+
+    const textarea = screen.getByRole('textbox', { name: 'Prompt' });
+    expect(textarea).toHaveAttribute(
+      'placeholder',
+      'Runs directly on your selection/paragraph — or type how to refine an existing result…',
+    );
+    const describedById = textarea.getAttribute('aria-describedby');
+    expect(describedById).toBeTruthy();
+    const caption = describedById ? document.getElementById(describedById) : null;
+    expect(caption).not.toBeNull();
+    expect(caption?.textContent).toMatch(/surface errors|spelling|grammar|typos/i);
+  });
+
+  it('omits inline New prompt clearRow on draft typing and keeps viewingPast banner button-free', async () => {
+    const user = userEvent.setup();
+    renderChatView();
+
+    const textarea = screen.getByRole('textbox', { name: 'Prompt' });
+    await user.type(textarea, 'Draft text');
+    expect(screen.queryByRole('button', { name: 'New prompt' })).not.toBeInTheDocument();
+
+    act(() => {
+      const record = {
+        id: 'past-1',
+        createdAt: new Date().toISOString(),
+        prompt: 'Old prompt',
+        response: 'Saved prose',
+        model: 'llama3.1:8b',
+        outcome: 'completed' as const,
+      };
+      useHistoryStore.setState({
+        records: [record],
+        activeRecordId: 'past-1',
+      });
+      useStreamStore.getState().restore(record);
+    });
+
+    expect(await screen.findByText(/Showing a saved result from/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New prompt' })).not.toBeInTheDocument();
+  });
+
+  it('prevents stale-draft Refine trap by clearing, focusing Textarea, and toasting before sending refinement', async () => {
+    const user = userEvent.setup();
+    const requests: ChatRequest[] = [];
+    setServices({ ollama: makeChatClient(requests, 'Initial summary.') });
+
+    renderChatView();
+    const textarea = screen.getByRole('textbox', { name: 'Prompt' });
+    await user.type(textarea, 'Summarize the abstract');
+    await user.click(screen.getByRole('button', { name: 'Generate' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Initial summary.')).toBeInTheDocument();
+    });
+    expect(requests).toHaveLength(1);
+
+    // Clicking Refine while draft still equals lastSubmittedDraft must NOT fire a 2nd request!
+    await user.click(screen.getByRole('button', { name: 'Refine' }));
+    expect(requests).toHaveLength(1);
+    expect(textarea).toHaveValue('');
+    expect(textarea).toHaveFocus();
+    expect(
+      await screen.findByText('Type how to change the result, then press Refine'),
+    ).toBeInTheDocument();
+
+    // Now typing how to revise and pressing Refine sends the new instruction with priorResult.
+    await user.type(textarea, 'Cut to one sentence');
+    await user.click(screen.getByRole('button', { name: 'Refine' }));
+
+    await waitFor(() => {
+      expect(requests).toHaveLength(2);
+    });
+    const refineContent = requests[1]?.messages[0]?.content ?? '';
+    expect(refineContent).toContain('Cut to one sentence');
+    expect(refineContent).toContain('--- previous result ---\n\nInitial summary.');
+  });
+});

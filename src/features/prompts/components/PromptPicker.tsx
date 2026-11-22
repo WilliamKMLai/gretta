@@ -7,17 +7,19 @@
  * custom prompt is selected. App.tsx stays untouched: the row layout wraps
  * the Dropdown and the conditional button in one component.
  */
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
   Button,
+  Caption1,
   Dropdown,
   Option,
   OptionGroup,
+  Tooltip,
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
-import { AddRegular, EditRegular } from '@fluentui/react-icons';
+import { AddRegular, CopyRegular, EditRegular } from '@fluentui/react-icons';
 import type { PromptTemplate } from '../../../types/domain';
 import { BUILTIN_PROMPTS, CATEGORY_LABELS, CATEGORY_ORDER } from '../builtins';
 import { usePromptsStore } from '../prompts.store';
@@ -28,7 +30,8 @@ import { PromptEditorDialog } from './PromptEditorDialog';
 const FREE_PROMPT = '__free__';
 const NEW_PROMPT = '__new__';
 
-type EditorState = { open: false } | { open: true; promptId: string | null };
+type EditorState =
+  { open: false } | { open: true; promptId: string | null; seed?: PromptTemplate | null };
 
 const useStyles = makeStyles({
   root: {
@@ -38,10 +41,19 @@ const useStyles = makeStyles({
     minWidth: 0,
   },
   dropdown: { minWidth: 0, flexGrow: 1 },
+  optionContent: {
+    display: 'flex',
+    flexDirection: 'column',
+    minWidth: 0,
+  },
+  optionDescription: {
+    color: tokens.colorNeutralForeground3,
+  },
 });
 
 export function PromptPicker(): ReactElement {
   const styles = useStyles();
+  const idPrefix = useId();
   const customPrompts = usePromptsStore((state) => state.customPrompts);
   const selectedId = usePromptsStore((state) => state.selectedPromptId);
   const setSelectedPrompt = usePromptsStore((state) => state.setSelectedPrompt);
@@ -60,11 +72,29 @@ export function PromptPicker(): ReactElement {
     [],
   );
 
-  const renderOption = (prompt: PromptTemplate): ReactElement => (
-    <Option key={prompt.id} value={prompt.id} text={prompt.name}>
-      {prompt.name}
-    </Option>
-  );
+  const renderOption = (prompt: PromptTemplate): ReactElement => {
+    const desc = prompt.description.trim();
+    const labelId = `${idPrefix}-${prompt.id}-label`;
+    const descId = `${idPrefix}-${prompt.id}-desc`;
+    return (
+      <Option
+        key={prompt.id}
+        value={prompt.id}
+        text={prompt.name}
+        aria-labelledby={labelId}
+        aria-describedby={desc !== '' ? descId : undefined}
+      >
+        <div className={styles.optionContent}>
+          <span id={labelId}>{prompt.name}</span>
+          {desc !== '' ? (
+            <Caption1 id={descId} className={styles.optionDescription}>
+              {desc}
+            </Caption1>
+          ) : null}
+        </div>
+      </Option>
+    );
+  };
 
   return (
     <div className={styles.root}>
@@ -75,7 +105,7 @@ export function PromptPicker(): ReactElement {
         selectedOptions={[selected?.id ?? FREE_PROMPT]}
         onOptionSelect={(_, data) => {
           if (data.optionValue === NEW_PROMPT) {
-            setEditor({ open: true, promptId: null });
+            setEditor({ open: true, promptId: null, seed: null });
             return; // action row, not a selection — the current template stays
           }
           setSelectedPrompt(data.optionValue === FREE_PROMPT ? null : (data.optionValue ?? null));
@@ -96,6 +126,19 @@ export function PromptPicker(): ReactElement {
           <AddRegular /> New prompt…
         </Option>
       </Dropdown>
+      {selected !== null && selected.builtIn && (
+        <Tooltip content="Customize copy" relationship="label" withArrow>
+          <Button
+            appearance="subtle"
+            size="small"
+            icon={<CopyRegular />}
+            aria-label="Customize copy"
+            onClick={() => {
+              setEditor({ open: true, promptId: null, seed: selected });
+            }}
+          />
+        </Tooltip>
+      )}
       {selected !== null && !selected.builtIn && (
         <Button
           appearance="subtle"
@@ -110,6 +153,7 @@ export function PromptPicker(): ReactElement {
       <PromptEditorDialog
         open={editor.open}
         promptId={editor.open ? editor.promptId : null}
+        seed={editor.open ? (editor.seed ?? null) : null}
         onDismiss={() => {
           setEditor({ open: false });
         }}

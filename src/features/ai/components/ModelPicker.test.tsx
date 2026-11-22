@@ -83,4 +83,56 @@ describe('ModelPicker', () => {
     await user.click(await screen.findByRole('option', { name: /llama3\.1:8b/ }));
     expect(useSettingsStore.getState().defaultModel).toBe('llama3.1:8b');
   });
+
+  it('auto-selects the first non-embedding model when defaultModel is null and hides embedding models', async () => {
+    const user = userEvent.setup();
+    const embedModel: OllamaModel = {
+      name: 'nomic-embed-text:latest',
+      size: 274_000_000,
+      modifiedAt: '2026-07-01T00:00:00Z',
+      parameterSize: '137M',
+      quantization: 'F16',
+    };
+    const secondChatModel: OllamaModel = {
+      name: 'mistral:7b',
+      size: 4_100_000_000,
+      modifiedAt: '2026-07-01T00:00:00Z',
+      parameterSize: '7.2B',
+      quantization: 'Q4_0',
+    };
+    setServices({
+      ollama: stubClient({
+        listModels: () => Promise.resolve([embedModel, model, secondChatModel]),
+      }),
+    });
+
+    render(wrap(<ModelPicker />));
+
+    await waitFor(() => {
+      expect(useSettingsStore.getState().defaultModel).toBe('llama3.1:8b');
+    });
+
+    await user.click(screen.getByRole('combobox', { name: 'Model' }));
+    expect(screen.getByRole('option', { name: /llama3\.1:8b/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /mistral:7b/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /nomic-embed-text/ })).not.toBeInTheDocument();
+  });
+
+  it('shows empty state with llama3.1:8b pull hint when only embedding models are installed', async () => {
+    const embedOnly: OllamaModel = {
+      name: 'bge-m3:latest',
+      size: 1_200_000_000,
+      modifiedAt: '2026-07-01T00:00:00Z',
+      parameterSize: '567M',
+      quantization: 'F16',
+    };
+    setServices({ ollama: stubClient({ listModels: () => Promise.resolve([embedOnly]) }) });
+    render(wrap(<ModelPicker />));
+
+    await waitFor(() => {
+      expect(screen.getByText('No models installed')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/ollama pull llama3\.1:8b/)).toBeInTheDocument();
+    expect(useSettingsStore.getState().defaultModel).toBeNull();
+  });
 });

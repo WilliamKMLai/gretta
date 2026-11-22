@@ -53,8 +53,12 @@ export function ImageAttachButton({ disabled = false }: ImageAttachButtonProps):
           appearance="subtle"
           size="small"
           icon={isPreparing ? <Spinner size="tiny" /> : <ImageAddRegular />}
-          disabled={disabled || isPreparing || full}
-          onClick={() => inputRef.current?.click()}
+          disabled={disabled || isPreparing}
+          disabledFocusable={!disabled && !isPreparing && full}
+          onClick={() => {
+            if (full) return;
+            inputRef.current?.click();
+          }}
           aria-label="Attach an image"
         />
       </Tooltip>

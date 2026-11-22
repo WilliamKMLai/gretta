@@ -8,7 +8,7 @@
  */
 import type { ChatMessage, ChatRequest, OllamaOptions } from '../../services/ollama';
 import type { ContextSource, GenerationOptions, PromptTemplate } from '../../types/domain';
-import { applyTemplate, type PromptVars } from '../prompts';
+import { applyTemplate, neededVars, type PromptVars } from '../prompts';
 
 export interface GenerationInput {
   /**
@@ -116,8 +116,13 @@ function buildMessages(
 
   if (input.template !== null) {
     const system = applyTemplate(input.template.system, vars).trim();
+    const extra =
+      input.priorResult !== undefined && !neededVars(input.template, 'none').has('input')
+        ? input.draft.trim()
+        : '';
     const user =
       applyTemplate(input.template.user, vars) +
+      (extra === '' ? '' : `\n\n${extra}`) +
       (excerpts === '' ? '' : `\n\n${excerpts}`) +
       (prior === '' ? '' : `\n\n--- previous result ---\n${prior}`);
     const userMessage = withImages({ role: 'user', content: user }, input.images);

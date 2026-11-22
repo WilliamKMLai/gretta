@@ -1,5 +1,5 @@
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { usePromptsStore } from '../prompts.store';
@@ -67,12 +67,31 @@ describe('PromptPicker', () => {
     const { rerender } = renderPicker();
     expect(screen.getByRole('button', { name: 'Edit prompt Mine' })).toBeInTheDocument();
 
-    usePromptsStore.getState().setSelectedPrompt('builtin:proofreading');
+    act(() => {
+      usePromptsStore.getState().setSelectedPrompt('builtin:proofreading');
+    });
     rerender(
       <FluentProvider theme={webLightTheme}>
         <PromptPicker />
       </FluentProvider>,
     );
     expect(screen.queryByRole('button', { name: /Edit prompt/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Customize copy' })).toBeInTheDocument();
+  });
+
+  it('renders option descriptions and opens a seeded editor via Customize copy on built-ins', async () => {
+    const user = userEvent.setup();
+    renderPicker();
+
+    await user.click(screen.getByRole('combobox', { name: 'Prompt template' }));
+    const proofreadingOption = screen.getByRole('option', { name: 'Proofreading' });
+    expect(proofreadingOption.getAttribute('aria-describedby')).toBeTruthy();
+    await user.click(proofreadingOption);
+
+    const copyBtn = screen.getByRole('button', { name: 'Customize copy' });
+    await user.click(copyBtn);
+
+    const nameInput = await screen.findByRole('textbox', { name: 'Name' }, { timeout: 3000 });
+    expect(nameInput).toHaveValue('Proofreading (Custom)');
   });
 });

@@ -40,8 +40,10 @@ export function DocumentFigureButton({
         appearance="subtle"
         size="small"
         icon={isPreparing ? <Spinner size="tiny" /> : <DocumentRegular />}
-        disabled={disabled || isPreparing || full}
+        disabled={disabled || isPreparing}
+        disabledFocusable={!disabled && !isPreparing && full}
         onClick={() => {
+          if (full) return;
           void attachFromDocument();
         }}
         aria-label="Use the figure selected in the document"

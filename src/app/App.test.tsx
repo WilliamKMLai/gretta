@@ -55,9 +55,24 @@ describe('App shell', () => {
     expect(screen.getByText('GRETTA')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Prompt' })).toBeInTheDocument();
     expect(screen.getByText('Ready when you are')).toBeInTheDocument();
-    // Browser mode: no models installed → Generate stays vetoed with a reason.
+    // Browser mode: no models installed → Generate stays vetoed with a reason via disabledFocusable.
     expect(await screen.findByText('No models installed')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Generate' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(
+      within(screen.getByRole('banner')).getByRole('toolbar', { name: 'Navigation' }),
+    ).toBeInTheDocument();
+    expect(document.getElementById('gretta-app')?.style.colorScheme).toBe('light');
+  });
+
+  it('sets dark colorScheme on #gretta-app in dark mode without styling FluentProvider', () => {
+    useSettingsStore.getState().setSettings({ theme: 'dark' });
+    renderApp();
+    const shell = document.getElementById('gretta-app');
+    expect(shell?.style.colorScheme).toBe('dark');
+    expect(shell?.parentElement?.getAttribute('style')).toBeNull();
   });
 
   it('toggles the history view and back', async () => {
