@@ -13,7 +13,9 @@ import type { ChatRequest, OllamaClient, StreamEvent } from '../../services/olla
 import type { GenerationStats, PromptTemplate } from '../../types/domain';
 import { StreamError } from '../../types/errors';
 import { useHistoryStore } from '../history';
+import { KB_BINDING_KEY, useKnowledgeBaseStore } from '../knowledgebase';
 import { useSettingsStore } from '../settings';
+import type { KnowledgeBaseClient } from '../../services/knowledgebase';
 import { useStreamStore } from './stream.store';
 import type { ToastAction } from '../../components/toaster';
 import type { GenerationInput } from './request';
@@ -175,6 +177,7 @@ beforeEach(() => {
   abortActiveGeneration();
   useStreamStore.getState().reset();
   useHistoryStore.setState({ records: [], activeRecordId: null });
+  useKnowledgeBaseStore.setState({ boundCollectionIds: [], bindingLoaded: false, progress: {} });
   useSettingsStore.getState().resetSettings();
   toastSpies.success.mockClear();
   toastSpies.error.mockClear();
@@ -646,5 +649,55 @@ describe('useGeneration — free prompts, settings, and post-actions', () => {
       await result.current.generate(baseInput());
     });
     expect(useHistoryStore.getState().records[0]?.applied).toBeUndefined();
+  });
+
+  it('hydrates .docx KB bindings before retrieval when kbEnabled is on and bindingLoaded is false', async () => {
+    const { client, calls } = makeClient(scripted([token('Grounded reply'), done()]));
+    const { office } = makeOffice({
+      getDocumentSetting: vi.fn((key: string) =>
+        Promise.resolve(key === KB_BINDING_KEY ? JSON.stringify(['refs']) : null),
+      ),
+    });
+    const kbQuery = vi.fn<KnowledgeBaseClient['query']>(() =>
+      Promise.resolve([
+        {
+          collectionId: 'refs',
+          source: 'protocol.pdf',
+          locator: { page: 2, paragraph: null },
+          text: 'Incubate at 37 C for 30 minutes.',
+          score: 0.91,
+        },
+      ]),
+    );
+    const kb = {
+      health: vi.fn(),
+      listCollections: vi.fn(),
+      upsertCollection: vi.fn(),
+      deleteCollection: vi.fn(),
+      reindexCollection: vi.fn(),
+      getFigure: vi.fn(() => Promise.resolve(null)),
+      pickFolder: vi.fn(),
+      query: kbQuery,
+    } satisfies KnowledgeBaseClient;
+
+    setServices({ ollama: client, office, clipboard: makeClipboard().clipboard, kb });
+    useSettingsStore.getState().setSettings({ kbEnabled: true });
+    expect(useKnowledgeBaseStore.getState().bindingLoaded).toBe(false);
+
+    const { result } = renderHook(() => useGeneration());
+    await act(async () => {
+      await result.current.generate(baseInput({ draft: '' }));
+    });
+
+    expect(useKnowledgeBaseStore.getState().bindingLoaded).toBe(true);
+    expect(useKnowledgeBaseStore.getState().boundCollectionIds).toEqual(['refs']);
+    expect(kbQuery).toHaveBeenCalledWith(
+      'SELECTED TEXT',
+      ['refs'],
+      undefined,
+      expect.any(AbortSignal),
+    );
+    expect(calls[0]?.messages[1]?.content).toContain('Incubate at 37 C for 30 minutes.');
+    expect(useStreamStore.getState().sources).toHaveLength(1);
   });
 });

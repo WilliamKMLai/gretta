@@ -101,10 +101,14 @@ describe('KnowledgeBasePanel', () => {
     expect(checkbox).toBeInTheDocument();
   });
 
-  it('separates document scope from global collection scope', async () => {
+  it('separates document scope from global collection scope with semantic headings', async () => {
     render(wrap(<KnowledgeBasePanel />));
-    expect(await screen.findByText('This document')).toBeInTheDocument();
-    expect(screen.getByText('Collections on this computer')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'This document' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Collections on this computer' }),
+    ).toBeInTheDocument();
   });
 
   it('says in words that nothing is used when the document is unbound', async () => {

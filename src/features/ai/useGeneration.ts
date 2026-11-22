@@ -41,7 +41,7 @@ import {
   type PromptVars,
 } from '../prompts';
 import { useSettingsStore } from '../settings';
-import { useKnowledgeBaseStore } from '../knowledgebase';
+import { ensureDocumentBinding, useKnowledgeBaseStore } from '../knowledgebase';
 import { assembleContextText, collectSources, runContextProviders } from './context/provider';
 import { allocateBudget, describeBudget } from './context/budget';
 import { MAX_RUN_FIGURES, fetchRunFigures } from './context/figures';
@@ -142,6 +142,14 @@ export function useGeneration(): UseGenerationResult {
       const releaseController = (): void => {
         if (activeController === controller) activeController = null;
       };
+
+      if (settings.kbEnabled && !useKnowledgeBaseStore.getState().bindingLoaded) {
+        await ensureDocumentBinding();
+        if (isAborted()) {
+          releaseController();
+          return;
+        }
+      }
 
       const providers = [
         createKnowledgeBaseProvider({

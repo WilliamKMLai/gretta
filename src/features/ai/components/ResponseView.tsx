@@ -5,14 +5,16 @@
  * return. Screen readers get a debounced polite live region (a snapshot every
  * ~2 s while streaming + a final announcement) — never per-token chatter.
  *
- * When the knowledge base contributed context (ADR-020), the excerpts that were
- * actually sent are listed underneath as Sources, with file + page/paragraph,
- * so every retrieved claim can be traced back to a document on disk.
+ * When the knowledge base contributed context (ADR-020, ADR-036), the excerpts
+ * that were actually sent are listed underneath as interactive Sources
+ * disclosures with file + page/paragraph, verbatim chunk text, 1-click excerpt
+ * copy, and lazy figure crop previews.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
   Button,
+  Caption1,
   MessageBar,
   MessageBarBody,
   Spinner,
@@ -21,9 +23,17 @@ import {
   mergeClasses,
   tokens,
 } from '@fluentui/react-components';
-import { ArrowClockwiseRegular } from '@fluentui/react-icons';
+import {
+  ArrowClockwiseRegular,
+  ChevronDownRegular,
+  ChevronRightRegular,
+  CopyRegular,
+} from '@fluentui/react-icons';
+import { getServices } from '../../../app/services';
 import { EmptyState } from '../../../components/EmptyState';
 import { ErrorBanner } from '../../../components/ErrorBanner';
+import { useAppToasts } from '../../../components/toaster';
+import type { FigureImage, RetrievedChunk } from '../../../types/knowledgebase';
 import { describeBudget } from '../context/budget';
 import { MarkdownView } from './MarkdownView';
 import { useStreamStore } from '../stream.store';
@@ -88,6 +98,48 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground3,
     overflowWrap: 'anywhere',
   },
+  sourceEntry: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: tokens.spacingVerticalXXS,
+  },
+  sourceToggle: {
+    justifyContent: 'flex-start',
+    textAlign: 'left',
+    paddingLeft: tokens.spacingHorizontalXS,
+    paddingRight: tokens.spacingHorizontalXS,
+    color: tokens.colorNeutralForeground3,
+    overflowWrap: 'anywhere',
+  },
+  sourceBody: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: tokens.spacingVerticalXS,
+    padding: tokens.spacingHorizontalS,
+    marginLeft: tokens.spacingHorizontalM,
+    borderRadius: tokens.borderRadiusSmall,
+    backgroundColor: tokens.colorNeutralBackground1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  sourceExcerpt: {
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'anywhere',
+    userSelect: 'text',
+    color: tokens.colorNeutralForeground2,
+  },
+  sourceActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: tokens.spacingHorizontalXS,
+  },
+  figurePreview: {
+    maxWidth: '100%',
+    maxHeight: '14rem',
+    objectFit: 'contain',
+    borderRadius: tokens.borderRadiusSmall,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground2,
+  },
   visuallyHidden: {
     position: 'absolute',
     width: '1px',
@@ -98,6 +150,115 @@ const useStyles = makeStyles({
     whiteSpace: 'nowrap',
   },
 });
+
+function formatSourceLabel(chunk: RetrievedChunk, index: number): string {
+  const where =
+    chunk.locator.page !== null
+      ? `, p. ${String(chunk.locator.page)}`
+      : chunk.locator.paragraph !== null
+        ? `, \u00b6${String(chunk.locator.paragraph)}`
+        : '';
+  return `[${String(index + 1)}] ${chunk.source}${where}`;
+}
+
+interface SourceDisclosureProps {
+  chunk: RetrievedChunk;
+  index: number;
+}
+
+function SourceDisclosure({ chunk, index }: SourceDisclosureProps): ReactElement {
+  const styles = useStyles();
+  const toasts = useAppToasts();
+  const [open, setOpen] = useState(false);
+  const [figureState, setFigureState] = useState<'idle' | 'loading' | 'loaded'>('idle');
+  const [figureImage, setFigureImage] = useState<FigureImage | null>(null);
+  const loadedRef = useRef(false);
+
+  const figure = chunk.figure;
+
+  useEffect(() => {
+    if (!open || figure === undefined || loadedRef.current) return undefined;
+    const controller = new AbortController();
+    setFigureState('loading');
+    void getServices()
+      .kb.getFigure(chunk.collectionId, figure.id, '', controller.signal)
+      .then(
+        (image) => {
+          if (controller.signal.aborted) return;
+          loadedRef.current = true;
+          setFigureImage(image);
+          setFigureState('loaded');
+        },
+        () => {
+          if (controller.signal.aborted) return;
+          loadedRef.current = true;
+          setFigureImage(null);
+          setFigureState('loaded');
+        },
+      );
+    return () => {
+      controller.abort();
+    };
+  }, [open, figure, chunk.collectionId]);
+
+  const handleCopyExcerpt = async (): Promise<void> => {
+    try {
+      await getServices().clipboard.copy(chunk.text);
+      toasts.success('Copied excerpt');
+    } catch {
+      toasts.error('Could not copy excerpt.');
+    }
+  };
+
+  const label = formatSourceLabel(chunk, index);
+
+  return (
+    <div className={styles.sourceEntry}>
+      <Button
+        appearance="subtle"
+        size="small"
+        className={styles.sourceToggle}
+        icon={open ? <ChevronDownRegular /> : <ChevronRightRegular />}
+        aria-expanded={open}
+        onClick={() => {
+          setOpen((prev) => !prev);
+        }}
+      >
+        {label}
+      </Button>
+      {open ? (
+        <div className={styles.sourceBody}>
+          <Text size={200} className={styles.sourceExcerpt}>
+            {chunk.text}
+          </Text>
+          {figure === undefined ? null : figureState === 'loading' ? (
+            <Spinner size="extra-tiny" label="Loading figure…" />
+          ) : figureImage !== null ? (
+            <img
+              className={styles.figurePreview}
+              src={`data:${figureImage.mediaType};base64,${figureImage.dataBase64}`}
+              alt={figure.caption !== '' ? figure.caption : `Figure from ${chunk.source}`}
+            />
+          ) : figureState === 'loaded' ? (
+            <Caption1 className={styles.sourceItem}>Figure preview unavailable.</Caption1>
+          ) : null}
+          <div className={styles.sourceActions}>
+            <Button
+              appearance="subtle"
+              size="small"
+              icon={<CopyRegular />}
+              onClick={() => {
+                void handleCopyExcerpt();
+              }}
+            >
+              Copy excerpt
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 export interface ResponseViewProps {
   /** Short pane: the parent owns scrolling, so this must not nest its own. */
@@ -149,7 +310,9 @@ export function ResponseView({ onRetry, compact = false }: ResponseViewProps = {
         window.clearInterval(id);
       };
     }
-    if (status === 'completed') {
+    if (status === 'connecting') {
+      setAnnouncement('Contacting model…');
+    } else if (status === 'completed') {
       setAnnouncement(
         stats === null
           ? 'Response complete.'
@@ -165,105 +328,97 @@ export function ResponseView({ onRetry, compact = false }: ResponseViewProps = {
     return undefined;
   }, [status, stats]);
 
-  if (status === 'idle') {
-    return (
-      <div className={styles.root}>
+  return (
+    <div className={mergeClasses(styles.root, status !== 'idle' && compact && styles.rootCompact)}>
+      {status === 'idle' ? (
         <EmptyState
           icon="✍️"
           title="Ready when you are"
           body="Pick a model, write a prompt, and press ⌘/Ctrl+Enter."
         />
-      </div>
-    );
-  }
-
-  return (
-    <div className={mergeClasses(styles.root, compact && styles.rootCompact)}>
-      {status === 'connecting' ? (
-        <div className={styles.statusRow}>
-          <Spinner size="extra-tiny" />
-          <Text size={200}>Contacting model…</Text>
-        </div>
-      ) : status === 'streaming' ? (
-        <div className={styles.statusRow}>
-          <Spinner size="extra-tiny" />
-          <Text size={200}>Generating…</Text>
-        </div>
-      ) : status === 'cancelled' ? (
-        <Text size={200} className={styles.statusRow}>
-          Stopped — partial result kept.
-        </Text>
-      ) : status === 'completed' && stats !== null ? (
-        <Text size={200} className={styles.statusRow}>
-          {stats.evalCount} tokens · {stats.tokensPerSecond} tok/s ·{' '}
-          {(stats.totalDurationMs / 1000).toFixed(1)} s
-        </Text>
-      ) : null}
-      {status === 'error' ? (
+      ) : (
         <>
-          <ErrorBanner error={error} title="Generation failed" />
-          {onRetry === undefined ? null : (
-            <div>
-              <Button size="small" icon={<ArrowClockwiseRegular />} onClick={onRetry}>
-                Retry
-              </Button>
+          {status === 'connecting' ? (
+            <div className={styles.statusRow}>
+              <Spinner size="extra-tiny" />
+              <Text size={200}>Contacting model…</Text>
+            </div>
+          ) : status === 'streaming' ? (
+            <div className={styles.statusRow}>
+              <Spinner size="extra-tiny" />
+              <Text size={200}>Generating…</Text>
+            </div>
+          ) : status === 'cancelled' ? (
+            <Text size={200} className={styles.statusRow}>
+              Stopped — partial result kept.
+            </Text>
+          ) : status === 'completed' && stats !== null ? (
+            <Text size={200} className={styles.statusRow}>
+              {stats.evalCount} tokens · {stats.tokensPerSecond} tok/s ·{' '}
+              {(stats.totalDurationMs / 1000).toFixed(1)} s
+            </Text>
+          ) : null}
+          {status === 'error' ? (
+            <>
+              <ErrorBanner error={error} title="Generation failed" />
+              {onRetry === undefined ? null : (
+                <div>
+                  <Button size="small" icon={<ArrowClockwiseRegular />} onClick={onRetry}>
+                    Retry
+                  </Button>
+                </div>
+              )}
+            </>
+          ) : null}
+          <div
+            ref={scrollRef}
+            className={mergeClasses(styles.scroll, compact && styles.scrollCompact)}
+            onScroll={(event) => {
+              const el = event.currentTarget;
+              stickRef.current =
+                el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
+            }}
+          >
+            {/* While tokens are still arriving the text is mid-syntax, so render
+                it raw and format once the run has settled (ADR-026). */}
+            {status === 'completed' || status === 'cancelled' ? (
+              <MarkdownView text={text} />
+            ) : (
+              <div className={styles.text}>{text}</div>
+            )}
+          </div>
+          {budgetNote === null ? null : (
+            /*
+             * Pinned and multiline. The note names every dropped source, so it runs
+             * to several lines; left shrinkable in a column that has run out of
+             * room, it clipped its own height and painted over the Sources list
+             * beneath — the same defect `rootCompact` above was written to fix,
+             * reappearing on a sibling nobody had pinned.
+             */
+            <MessageBar className={styles.notice} intent="warning" layout="multiline">
+              <MessageBarBody>{budgetNote}</MessageBarBody>
+            </MessageBar>
+          )}
+          {budget === null || budgetNote !== null || budget.usagePct < 70 ? null : (
+            <Text size={200} className={styles.sourceItem}>
+              Context used: about {budget.usagePct}% of the available window.
+            </Text>
+          )}
+          {sources.length === 0 ? null : (
+            <div className={styles.sources}>
+              <Text size={200} weight="semibold">
+                Sources
+              </Text>
+              {sources.map((chunk, index) => (
+                <SourceDisclosure
+                  key={`${chunk.collectionId}:${chunk.source}:${String(index)}`}
+                  chunk={chunk}
+                  index={index}
+                />
+              ))}
             </div>
           )}
         </>
-      ) : null}
-      <div
-        ref={scrollRef}
-        className={mergeClasses(styles.scroll, compact && styles.scrollCompact)}
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
-        }}
-      >
-        {/* While tokens are still arriving the text is mid-syntax, so render
-            it raw and format once the run has settled (ADR-026). */}
-        {status === 'completed' || status === 'cancelled' ? (
-          <MarkdownView text={text} />
-        ) : (
-          <div className={styles.text}>{text}</div>
-        )}
-      </div>
-      {budgetNote === null ? null : (
-        /*
-         * Pinned and multiline. The note names every dropped source, so it runs
-         * to several lines; left shrinkable in a column that has run out of
-         * room, it clipped its own height and painted over the Sources list
-         * beneath — the same defect `rootCompact` above was written to fix,
-         * reappearing on a sibling nobody had pinned.
-         */
-        <MessageBar className={styles.notice} intent="warning" layout="multiline">
-          <MessageBarBody>{budgetNote}</MessageBarBody>
-        </MessageBar>
-      )}
-      {budget === null || budgetNote !== null || budget.usagePct < 70 ? null : (
-        <Text size={200} className={styles.sourceItem}>
-          Context used: about {budget.usagePct}% of the available window.
-        </Text>
-      )}
-      {sources.length === 0 ? null : (
-        <div className={styles.sources}>
-          <Text size={200} weight="semibold">
-            Sources
-          </Text>
-          {sources.map((chunk, index) => (
-            <Text
-              key={`${chunk.collectionId}:${chunk.source}:${String(index)}`}
-              size={200}
-              className={styles.sourceItem}
-            >
-              [{index + 1}] {chunk.source}
-              {chunk.locator.page !== null
-                ? `, p. ${String(chunk.locator.page)}`
-                : chunk.locator.paragraph !== null
-                  ? `, \u00b6${String(chunk.locator.paragraph)}`
-                  : ''}
-            </Text>
-          ))}
-        </div>
       )}
       <div aria-live="polite" role="status" className={styles.visuallyHidden}>
         {announcement}

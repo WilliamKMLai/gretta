@@ -86,14 +86,18 @@ const useStyles = makeStyles({
 export interface HistoryListProps {
   /** Opens a record in the chat view. */
   onOpen: (id: string) => void;
+  /** Optional pre-filtered subset; defaults to the full history store. */
+  records?: readonly GenerationRecord[] | undefined;
 }
 
-export function HistoryList({ onOpen }: HistoryListProps): ReactElement {
+export function HistoryList({ onOpen, records }: HistoryListProps): ReactElement {
   const styles = useStyles();
   const toasts = useAppToasts();
-  const records = useHistoryStore((state) => state.records);
+  const storeRecords = useHistoryStore((state) => state.records);
   const activeRecordId = useHistoryStore((state) => state.activeRecordId);
   const deleteRecord = useHistoryStore((state) => state.deleteRecord);
+
+  const visibleRecords = records ?? storeRecords;
 
   const exportRecord = (record: GenerationRecord, extension: 'md' | 'json'): void => {
     const text = extension === 'md' ? recordToMarkdown(record) : recordToJson(record);
@@ -107,7 +111,7 @@ export function HistoryList({ onOpen }: HistoryListProps): ReactElement {
 
   return (
     <div className={styles.list}>
-      {records.map((record) => (
+      {visibleRecords.map((record) => (
         <div
           key={record.id}
           className={mergeClasses(styles.item, record.id === activeRecordId && styles.active)}
@@ -115,6 +119,7 @@ export function HistoryList({ onOpen }: HistoryListProps): ReactElement {
           <Button
             appearance="subtle"
             className={styles.open}
+            aria-current={record.id === activeRecordId ? 'true' : undefined}
             onClick={() => {
               onOpen(record.id);
             }}

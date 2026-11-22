@@ -50,6 +50,7 @@ import { FolderPickerButton } from './FolderPickerButton';
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
   section: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS },
+  heading: { margin: 0 },
   dataDir: { color: tokens.colorNeutralForeground3, wordBreak: 'break-all' },
   addRow: { display: 'flex', gap: tokens.spacingHorizontalS, alignItems: 'flex-end' },
   /** The form's fields, indented under the disclosure so they read as its contents. */
@@ -201,7 +202,9 @@ export function KnowledgeBasePanel(): ReactElement {
   return (
     <div className={styles.root}>
       <section className={styles.section}>
-        <Body1Strong>This document</Body1Strong>
+        <Body1Strong as="h2" className={styles.heading}>
+          This document
+        </Body1Strong>
         <MessageBar intent={boundNames.length === 0 ? 'info' : 'success'}>
           <MessageBarBody>
             {boundNames.length === 0
@@ -235,7 +238,9 @@ export function KnowledgeBasePanel(): ReactElement {
       </section>
 
       <section className={styles.section}>
-        <Body1Strong>Collections on this computer</Body1Strong>
+        <Body1Strong as="h2" className={styles.heading}>
+          Collections on this computer
+        </Body1Strong>
         <Text size={200} className={styles.muted}>
           Shared by every document. Tick “Use in this document” on the ones this document should
           draw on.
