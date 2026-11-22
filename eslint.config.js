@@ -190,6 +190,12 @@ export default tseslint.config(
           message: 'Erasable TS only (ADR-020): no constructor parameter properties.',
         },
       ],
+    },
+  },
+  {
+    files: ['scripts/kb/**/*.mts'],
+    ignores: ['scripts/kb/**/*.test.mts'],
+    rules: {
       'no-restricted-imports': [
         'error',
         {

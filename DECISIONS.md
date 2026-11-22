@@ -645,6 +645,21 @@ lint/format regressions that slip past local runs). `office-addin-debugging` for
 (rejected: not installed, and the `wef` sideload is a two-line `mkdir -p` + `copyFile` that
 needs no extra package). Private repo (rejected: chosen public).
 
+### ADR-019 amendment — Full architectural, native SQLite, and bundle-boot gates in CI
+
+**Status:** Accepted (2026-11-22)
+
+Invokes the revisit clause above. No local pre-commit hook is installed by default, and
+GRETTA's layer graph (`eslint-plugin-boundaries`), Rule Zero (`no-restricted-globals`), and
+ADR-020's companion realm import boundary live in ESLint rather than `tsc` — so a lighter
+CI gate running only `typecheck` + `test` could pass layer or runtime-realm violations. CI
+now runs `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` (split into isolated
+`node` and `dom` Vitest 4 projects), `pnpm test:kb-sqlite` (single-process `node --test
+--experimental-strip-types`, bypassing Vitest worker teardown around `better-sqlite3`),
+`pnpm smoke:boot` (verifying the built `dist/` bundle renders and stays ≤ 500 KB gzipped),
+and `pnpm validate:manifest` (`continue-on-error: true` so transient upstream validator
+outages never block PRs).
+
 ## ADR-020 — Local knowledge base (RAG): companion indexer + ContextProvider pipeline
 
 **Status:** Accepted (Phase 11, 2026-07-22). Revised after review — open questions resolved,

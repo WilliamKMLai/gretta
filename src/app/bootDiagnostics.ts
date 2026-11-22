@@ -28,6 +28,10 @@ const PANEL_ID = 'gretta-boot-overlay';
 const RING_CAPACITY = 25;
 const consoleRing: string[] = [];
 
+function currentBuildStamp(): string {
+  return typeof __GRETTA_BUILD__ === 'string' && __GRETTA_BUILD__ !== '' ? __GRETTA_BUILD__ : 'dev';
+}
+
 function record(level: string, args: unknown[]): void {
   const text = args
     .map((value) => (value instanceof Error ? (value.stack ?? value.message) : String(value)))
@@ -80,6 +84,57 @@ function forceVisible(el: HTMLElement): void {
 function describe(error: unknown): { message: string; stack: string } {
   if (error instanceof Error) return { message: error.message, stack: error.stack ?? '' };
   return { message: String(error), stack: '' };
+}
+
+function formatForensicsFooter(): string {
+  const buffered =
+    consoleRing.length === 0 ? '(no console output captured)' : consoleRing.slice(-15).join('\n');
+  return `— recent console output —\n${buffered}\n\n— environment —\n${navigator.userAgent}`;
+}
+
+/**
+ * Formats a copyable crash report combining build stamp, phase + error stack,
+ * recent console ring (including `noteBootInfo`), and `navigator.userAgent`.
+ */
+export function formatCrashReport(phase: string, error: unknown): string {
+  const { message, stack } = describe(error);
+  const trace = stack === '' ? '(no stack trace available)' : stack;
+  return [
+    `GRETTA build: ${currentBuildStamp()}`,
+    `${phase}: ${message}`,
+    '',
+    trace,
+    '',
+    formatForensicsFooter(),
+  ].join('\n');
+}
+
+function formatDiagnosticBody(body: string): string {
+  return `GRETTA build: ${currentBuildStamp()}\n\n${body}\n\n${formatForensicsFooter()}`;
+}
+
+async function copyDiagnosticsFallback(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Fall through to hidden-textarea execCommand('copy') for restricted webviews.
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+  (document.body as HTMLElement | null)?.appendChild(textarea);
+  if (!textarea.isConnected) document.documentElement.appendChild(textarea);
+  textarea.select();
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- deliberate legacy fallback for Office webviews that reject the async Clipboard API (ADR-012)
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+  }
 }
 
 interface ChainAudit {
@@ -135,7 +190,10 @@ function suspiciousRules(): string[] {
   return found;
 }
 
-function renderPanel(headline: string, detail: string, body: string): void {
+const BUTTON_CSS =
+  'padding:6px 14px;border:1px solid #7f1d1d;border-radius:4px;background:#fff;color:#7f1d1d;font:inherit;cursor:pointer;';
+
+function renderPanel(headline: string, detail: string, reportText: string): void {
   document.getElementById(PANEL_ID)?.remove();
   // <html> gets force-shown too: display:none on an ancestor cannot be
   // overridden from a child, and html is the panel's only ancestor.
@@ -163,36 +221,48 @@ function renderPanel(headline: string, detail: string, body: string): void {
   pre.style.cssText =
     'white-space:pre-wrap;overflow-wrap:anywhere;background:#fff;border:1px solid #fecaca;' +
     'border-radius:4px;padding:8px;margin:12px 0;font-size:11px;max-height:55vh;overflow:auto;';
-  const buffered =
-    consoleRing.length === 0 ? '(no console output captured)' : consoleRing.slice(-10).join('\n');
-  pre.textContent = `${body}\n\n— recent console output —\n${buffered}\n\n— environment —\n${navigator.userAgent}`;
+  pre.textContent = reportText;
 
   const hint = document.createElement('div');
   hint.style.cssText = 'margin-bottom:12px;';
   hint.textContent = 'Copy the details above when reporting this, then try reloading the pane.';
 
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;';
+
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  status.style.cssText = 'font-size:12px;';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.textContent = 'Copy diagnostics';
+  copyBtn.style.cssText = BUTTON_CSS;
+  copyBtn.addEventListener('click', () => {
+    void copyDiagnosticsFallback(reportText).then((ok) => {
+      status.textContent = ok ? 'Copied to clipboard.' : 'Copy failed — select text above.';
+    });
+  });
+
   const reload = document.createElement('button');
   reload.type = 'button';
   reload.textContent = 'Reload pane';
-  reload.style.cssText =
-    'padding:6px 14px;border:1px solid #7f1d1d;border-radius:4px;background:#fff;color:#7f1d1d;font:inherit;cursor:pointer;';
+  reload.style.cssText = BUTTON_CSS;
   reload.addEventListener('click', () => {
     location.reload();
   });
 
-  panel.append(title, detailEl, pre, hint, reload);
+  actions.append(copyBtn, reload, status);
+  panel.append(title, detailEl, pre, hint, actions);
   host.append(panel);
 }
 
 export function paintBootFailure(phase: string, error: unknown): void {
   if (committed) return;
   if (scheduledAt !== null && Date.now() - scheduledAt > POST_SCHEDULE_GRACE_MS) return;
-  const { message, stack } = describe(error);
-  renderPanel(
-    "GRETTA couldn't start",
-    `${phase}: ${message}`,
-    stack === '' ? '(no stack trace available)' : stack,
-  );
+  const { message } = describe(error);
+  renderPanel("GRETTA couldn't start", `${phase}: ${message}`, formatCrashReport(phase, error));
 }
 
 function describeTarget(el: Element): string {
@@ -263,22 +333,24 @@ function reportInvisible(
   renderPanel(
     'GRETTA rendered but is invisible',
     verdict,
-    [
-      `viewport ${String(window.innerWidth)}×${String(window.innerHeight)} scroll ${String(Math.round(window.scrollX))},${String(Math.round(window.scrollY))}`,
-      '— computed chain (shell → html) —',
-      ...audit.lines,
-      `— paint probes (verdict: ${probe.verdict}) —`,
-      ...probe.lines,
-      '— <body> direct children —',
-      ...bodyInventory(),
-      `shell census: ${String(shell.childElementCount)} children, text[0..80]="${text}"`,
-      healed.length === 0
-        ? 'self-heal: nothing applicable'
-        : `self-heal applied: ${healed.join(', ')}`,
-      rules.length === 0
-        ? 'no stylesheet rules target html/body/#root with hiding properties'
-        : `— suspicious stylesheet rules —\n${rules.join('\n')}`,
-    ].join('\n'),
+    formatDiagnosticBody(
+      [
+        `viewport ${String(window.innerWidth)}×${String(window.innerHeight)} scroll ${String(Math.round(window.scrollX))},${String(Math.round(window.scrollY))}`,
+        '— computed chain (shell → html) —',
+        ...audit.lines,
+        `— paint probes (verdict: ${probe.verdict}) —`,
+        ...probe.lines,
+        '— <body> direct children —',
+        ...bodyInventory(),
+        `shell census: ${String(shell.childElementCount)} children, text[0..80]="${text}"`,
+        healed.length === 0
+          ? 'self-heal: nothing applicable'
+          : `self-heal applied: ${healed.join(', ')}`,
+        rules.length === 0
+          ? 'no stylesheet rules target html/body/#root with hiding properties'
+          : `— suspicious stylesheet rules —\n${rules.join('\n')}`,
+      ].join('\n'),
+    ),
   );
 }
 
@@ -289,7 +361,9 @@ export function armCommitWatchdog(timeoutMs: number = COMMIT_WATCHDOG_MS): void 
       renderPanel(
         "GRETTA couldn't start",
         `React scheduled the UI but nothing committed within ${String(timeoutMs)} ms — the captured console output below usually names the reason.`,
-        auditVisibilityChain(document.getElementById('root')).lines.join('\n'),
+        formatDiagnosticBody(
+          auditVisibilityChain(document.getElementById('root')).lines.join('\n'),
+        ),
       );
       return;
     }

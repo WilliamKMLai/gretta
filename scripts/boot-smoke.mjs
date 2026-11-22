@@ -11,10 +11,11 @@
  *
  * Usage:  pnpm build && node scripts/boot-smoke.mjs
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { gzipSync } from 'node:zlib';
 import { JSDOM, VirtualConsole } from 'jsdom';
 
 const distDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
@@ -167,6 +168,24 @@ if (fatal.length > 0) {
   console.log('[boot-smoke] captured problems:');
   for (const p of fatal) console.log(`  - ${p.split('\n').slice(0, 4).join('\n    ')}`);
 }
+const MAX_JS_BUNDLE_GZ_BYTES = 500 * 1024;
+const assetsDir = join(distDir, 'assets');
+const jsAssets = readdirSync(assetsDir).filter((name) => name.endsWith('.js'));
+const totalGzBytes = jsAssets.reduce(
+  (sum, name) => sum + gzipSync(readFileSync(join(assetsDir, name))).length,
+  0,
+);
+const totalGzKb = (totalGzBytes / 1024).toFixed(1);
+console.log(
+  `[boot-smoke] js bundle gzip: ${totalGzKb} KB across ${String(jsAssets.length)} file(s) (budget ≤ 500 KB)`,
+);
+if (jsAssets.length === 0 || totalGzBytes > MAX_JS_BUNDLE_GZ_BYTES) {
+  console.error(
+    `[boot-smoke] FAIL — gzipped dist/assets/*.js (${totalGzKb} KB) exceeds 500 KB budget.`,
+  );
+  process.exit(1);
+}
+
 if (shellUp && !bootPanel && fatal.length === 0) {
   console.log('[boot-smoke] PASS — the built bundle boots to the GRETTA shell.');
   process.exit(0);
