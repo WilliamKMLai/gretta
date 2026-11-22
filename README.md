@@ -75,9 +75,23 @@ have seen and approved. Your document text is never transmitted.
 - **Ollama** running locally with at least one model pulled (`ollama pull llama3.1:8b`)
 - **Microsoft Word** — Windows, Mac, or word on the web (Microsoft 365)
 
+> **On a Mac?** You do **not** need Node.js, `pnpm`, Homebrew, or Ollama pre-installed — the one-step macOS installer below sets up everything automatically in your user folder.
+
 ## Quickstart
 
-From a stock machine, one command checks everything and does what it can:
+**On macOS — one click or one command (works on a brand-new stock Mac):**
+
+Double-click **`Install GRETTA.command`** in Finder, or run:
+
+```bash
+./scripts/install-mac.sh     # (or: pnpm install:mac if pnpm is already installed)
+```
+
+If Node.js ≥ 22.13 or `pnpm` are missing, it downloads and SHA-256-verifies a portable Node 22 runtime into `~/.gretta/node` and enables `pnpm` in `~/.gretta/bin` with zero `sudo`. It then installs and starts Ollama (via Homebrew or `Ollama-darwin.zip`), offers starter local models (`llama3.1:8b` ~4.7 GB and `nomic-embed-text` ~274 MB), provisions the 365-day localhost HTTPS certificate, sideloads `manifest/manifest.xml` into Word, installs and verifies the `com.gretta.local` background `LaunchAgent`, and opens Microsoft Word. Useful flags: `--yes` (non-interactive), `--skip-models`, `--no-service`, and `--dry-run`.
+
+**On Windows (or any machine that already has Node.js ≥ 22.13):**
+
+From a stock checkout, one command checks everything and does what it can:
 
 ```bash
 node scripts/setup.mjs     # or: pnpm setup
@@ -213,29 +227,30 @@ deeper; not necessary just to use it.
 
 ## Scripts
 
-| Script                                          | Purpose                                                                         |
-| ----------------------------------------------- | ------------------------------------------------------------------------------- |
-| `pnpm setup`                                    | First-run checks: Node, pnpm, dependencies, 365-day certificate, Ollama models  |
-| `pnpm start`                                    | **One-command launcher (Mac & Windows):** sideload + dev + (Mac proxy) + kb     |
-| `pnpm dev:mac`                                  | Alias for `pnpm start`                                                          |
-| `pnpm uninstall:addin`                          | Remove sideloaded manifest registration on Mac (`wef`) or Windows (registry)    |
-| `pnpm service:install` / `uninstall` / `status` | Install, remove, or inspect the user-level background login daemon              |
-| `pnpm dev`                                      | HTTPS Vite dev server on port 3000 (what Word loads)                            |
-| `pnpm dev:web`                                  | HTTP dev server in browser mode (`VITE_OFFICE_MOCK=1`)                          |
-| `pnpm build`                                    | Production build → `dist/` (taskpane + commands entries)                        |
-| `pnpm typecheck`                                | `tsc --noEmit` across the app and node TS projects                              |
-| `pnpm lint`                                     | ESLint: strict type-checked rules + architecture boundaries                     |
-| `pnpm test` / `pnpm test:watch`                 | Vitest unit/component tests                                                     |
-| `pnpm test:kb-native`                           | Native SQLite storage and schema migration tests                                |
-| `pnpm e2e`                                      | Playwright smoke tests against browser dev mode¹                                |
-| `pnpm smoke:boot`                               | Executes the built production bundle in jsdom to verify shell startup           |
-| `pnpm smoke:lit`                                | Live scholarly API smoke checks (opt-in; requires internet access)              |
-| `pnpm format` / `pnpm format:check`             | Prettier                                                                        |
-| `pnpm validate:manifest`                        | Validates `manifest/manifest.xml` (calls Microsoft's validator; needs internet) |
-| `pnpm proxy`                                    | HTTPS → Ollama loopback proxy for Word for Mac (see above)                      |
-| `pnpm kb` / `pnpm kb:dev`                       | Local knowledge-base companion on port 11436 (`kb:dev` adds `--watch`)          |
-| `pnpm certs:install`                            | Create + trust the 365-day localhost dev certificate                            |
-| `pnpm check`                                    | Full quality gate: typecheck + lint + format + test + build                     |
+| Script                                          | Purpose                                                                                    |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `./scripts/install-mac.sh` / `pnpm install:mac` | **Stock-Mac bootstrapper:** portable Node + zero-sudo pnpm + Ollama + models + LaunchAgent |
+| `pnpm setup`                                    | First-run checks: Node, pnpm, dependencies, 365-day certificate, Ollama models             |
+| `pnpm start`                                    | **One-command launcher (Mac & Windows):** sideload + dev + (Mac proxy) + kb                |
+| `pnpm dev:mac`                                  | Alias for `pnpm start`                                                                     |
+| `pnpm uninstall:addin`                          | Remove sideloaded manifest registration on Mac (`wef`) or Windows (registry)               |
+| `pnpm service:install` / `uninstall` / `status` | Install, remove, or inspect the user-level background login daemon                         |
+| `pnpm dev`                                      | HTTPS Vite dev server on port 3000 (what Word loads)                                       |
+| `pnpm dev:web`                                  | HTTP dev server in browser mode (`VITE_OFFICE_MOCK=1`)                                     |
+| `pnpm build`                                    | Production build → `dist/` (taskpane + commands entries)                                   |
+| `pnpm typecheck`                                | `tsc --noEmit` across the app and node TS projects                                         |
+| `pnpm lint`                                     | ESLint: strict type-checked rules + architecture boundaries                                |
+| `pnpm test` / `pnpm test:watch`                 | Vitest unit/component tests                                                                |
+| `pnpm test:kb-native`                           | Native SQLite storage and schema migration tests                                           |
+| `pnpm e2e`                                      | Playwright smoke tests against browser dev mode¹                                           |
+| `pnpm smoke:boot`                               | Executes the built production bundle in jsdom to verify shell startup                      |
+| `pnpm smoke:lit`                                | Live scholarly API smoke checks (opt-in; requires internet access)                         |
+| `pnpm format` / `pnpm format:check`             | Prettier                                                                                   |
+| `pnpm validate:manifest`                        | Validates `manifest/manifest.xml` (calls Microsoft's validator; needs internet)            |
+| `pnpm proxy`                                    | HTTPS → Ollama loopback proxy for Word for Mac (see above)                                 |
+| `pnpm kb` / `pnpm kb:dev`                       | Local knowledge-base companion on port 11436 (`kb:dev` adds `--watch`)                     |
+| `pnpm certs:install`                            | Create + trust the 365-day localhost dev certificate                                       |
+| `pnpm check`                                    | Full quality gate: typecheck + lint + format + test + build                                |
 
 ¹ First run needs `pnpm exec playwright install chromium` (downloads a browser).
 
@@ -252,9 +267,10 @@ runs every gate. All gates pass on a clean checkout; `validate:manifest` and `e2
 ## Repository layout
 
 ```
+Install GRETTA.command  Finder-clickable macOS bootstrapper
 manifest/         Office add-in XML manifest (WordApi 1.3 baseline)
 public/assets/    Ribbon + store icons
-scripts/          setup.mjs · start.mjs · serve-local.mjs · service.mjs · ollama-https-proxy.mjs · boot-smoke.mjs
+scripts/          install-mac.sh · setup.mjs · start.mjs · serve-local.mjs · service.mjs · ollama-https-proxy.mjs · boot-smoke.mjs
   kb/             Local knowledge-base companion (SQLite index, PDF/DOCX/LaTeX/figure pipeline)
 src/
   app/            Shell, providers, composition root, views

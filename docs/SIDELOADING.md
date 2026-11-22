@@ -1,6 +1,6 @@
 # Sideloading GRETTA into Word
 
-These steps install GRETTA into Word on each platform. From a clean checkout, run first-run setup once:
+These steps install GRETTA into Word on each platform. On a Mac — even a brand-new laptop without Node.js, `pnpm`, Homebrew, or Ollama — jump straight to [Word for Mac](#word-for-mac) and double-click **`Install GRETTA.command`** (or run `./scripts/install-mac.sh`). On Windows or an existing Node.js ≥ 22.13 setup, run first-run setup once:
 
 ```bash
 pnpm setup            # verifies Node, installs dependencies, trusts a 365-day HTTPS dev cert, checks Ollama
@@ -40,7 +40,25 @@ If institutional Group Policy blocks developer registry sideloading, Word for Wi
 
 ## Word for Mac
 
-**The fast path — one command:**
+**Zero-to-running on a stock Mac — one click or one command (recommended):**
+
+Double-click **`Install GRETTA.command`** in Finder at the root of the repository, or run:
+
+```bash
+./scripts/install-mac.sh          # interactive (or: pnpm install:mac)
+./scripts/install-mac.sh --yes    # non-interactive (--skip-models, --no-service, --dry-run available)
+```
+
+No pre-installed Node.js, `pnpm`, Homebrew, or Ollama is needed:
+
+1. Verifies Node.js ≥ 22.13 — or downloads `node-v22.*-darwin-*.tar.gz` over TLS 1.2+, cryptographically verifies its SHA-256 checksum against `SHASUMS256.txt`, and extracts a portable runtime into `~/.gretta/node`.
+2. Enables `pnpm` in `~/.gretta/bin` via Corepack (zero `sudo`) and installs project dependencies (prompting `xcode-select --install` automatically if native SQLite build tools are missing).
+3. Installs and starts Ollama (`brew install --cask ollama-app` when Homebrew is present, or `Ollama-darwin.zip` into `/Applications` / `~/Applications`), then offers starter models (`llama3.1:8b` ~4.7 GB and `nomic-embed-text` ~274 MB).
+4. Trusts the 365-day localhost HTTPS dev certificate (macOS prompts once for your Keychain password), copies `manifest/manifest.xml` into Word's `wef` folder, registers the `com.gretta.local` background `LaunchAgent` pinned to that Node binary, verifies `https://127.0.0.1:3000/taskpane.html` and `https://127.0.0.1:11436/health`, and opens Microsoft Word (or reminds you to quit with `⌘Q` and reopen once if Word was already running).
+
+Then in Word, open a document and click **Home → Add-ins → GRETTA**.
+
+**On-demand developer server (if Node ≥ 22.13, `pnpm`, and Ollama are already set up):**
 
 ```bash
 pnpm start            # (or: pnpm dev:mac) sideloads manifest + starts dev server + Ollama proxy + KB companion
