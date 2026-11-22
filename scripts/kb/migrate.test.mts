@@ -6,10 +6,11 @@
  * upgrade that crashes, half-applies, or silently skips is the one failure
  * that costs somebody their whole index.
  *
- * Runs against an in-memory database, so it lives in the native-addon config
- * (`pnpm test:kb-native`) alongside the other better-sqlite3 tests.
+ * Runs via single-process Node (`pnpm test:kb-sqlite`) to avoid Vitest 4
+ * worker-teardown crashes with the `better-sqlite3` native addon on Linux CI.
  */
-import { describe, expect, it } from 'vitest';
+import assert from 'node:assert/strict';
+import { afterEach, describe, it } from 'node:test';
 import DatabaseConstructor from 'better-sqlite3';
 import type { Database } from 'better-sqlite3';
 import { TARGET_VERSION, isFromFuture, migrate, schemaVersion } from './migrate.mts';
@@ -33,8 +34,17 @@ CREATE TABLE IF NOT EXISTS tex_macro_state (
 );
 `;
 
+const openDbs: Database[] = [];
+
+afterEach(() => {
+  while (openDbs.length > 0) {
+    openDbs.pop()?.close();
+  }
+});
+
 function legacyDb(): Database {
   const db = new DatabaseConstructor(':memory:');
+  openDbs.push(db);
   db.exec(LEGACY_SCHEMA);
   return db;
 }
@@ -43,12 +53,12 @@ function columns(db: Database, table: string): string[] {
   return (db.pragma(`table_info(${table})`) as { name: string }[]).map((c) => c.name);
 }
 
-describe('migrate', () => {
-  it('treats a pre-migration database as version 0', () => {
-    expect(schemaVersion(legacyDb())).toBe(0);
+void describe('migrate', () => {
+  void it('treats a pre-migration database as version 0', () => {
+    assert.equal(schemaVersion(legacyDb()), 0);
   });
 
-  it('brings a populated legacy database up to date without losing rows', () => {
+  void it('brings a populated legacy database up to date without losing rows', () => {
     // The case that matters: somebody who has already indexed a folder.
     const db = legacyDb();
     db.prepare(
@@ -58,59 +68,60 @@ describe('migrate', () => {
 
     const applied = migrate(db);
 
-    expect(applied).toEqual([1, 2]);
-    expect(schemaVersion(db)).toBe(TARGET_VERSION);
+    assert.deepEqual(applied, [1, 2]);
+    assert.equal(schemaVersion(db), TARGET_VERSION);
     const rows = db.prepare('SELECT text, figureId FROM chunks').all() as {
       text: string;
       figureId: string | null;
     }[];
-    expect(rows).toEqual([{ text: 'existing text', figureId: null }]);
+    assert.deepEqual(rows, [{ text: 'existing text', figureId: null }]);
   });
 
-  it('adds figureId, the figures table, and the partial chunks_by_figure index', () => {
+  void it('adds figureId, the figures table, and the partial chunks_by_figure index', () => {
     const db = legacyDb();
     migrate(db);
-    expect(columns(db, 'chunks')).toContain('figureId');
-    expect(columns(db, 'figures')).toEqual(
-      expect.arrayContaining(['id', 'collectionId', 'source', 'contentHash', 'page', 'caption']),
-    );
+    assert.ok(columns(db, 'chunks').includes('figureId'));
+    const figCols = columns(db, 'figures');
+    for (const expected of ['id', 'collectionId', 'source', 'contentHash', 'page', 'caption']) {
+      assert.ok(figCols.includes(expected), `missing column ${expected}`);
+    }
     const indexes = (db.pragma('index_list(chunks)') as { name: string }[]).map((i) => i.name);
-    expect(indexes).toContain('chunks_by_figure');
+    assert.ok(indexes.includes('chunks_by_figure'));
   });
 
-  it('upgrades a v1 database incrementally with only step 2', () => {
+  void it('upgrades a v1 database incrementally with only step 2', () => {
     const db = legacyDb();
     db.exec('ALTER TABLE chunks ADD COLUMN figureId TEXT;');
     db.pragma('user_version = 1');
 
-    expect(migrate(db)).toEqual([2]);
-    expect(schemaVersion(db)).toBe(TARGET_VERSION);
+    assert.deepEqual(migrate(db), [2]);
+    assert.equal(schemaVersion(db), TARGET_VERSION);
     const indexes = (db.pragma('index_list(chunks)') as { name: string }[]).map((i) => i.name);
-    expect(indexes).toContain('chunks_by_figure');
+    assert.ok(indexes.includes('chunks_by_figure'));
   });
 
-  it('is a no-op the second time', () => {
+  void it('is a no-op the second time', () => {
     // Every companion start runs this; the second run must do nothing rather
     // than fail on a duplicate column.
     const db = legacyDb();
     migrate(db);
-    expect(migrate(db)).toEqual([]);
-    expect(schemaVersion(db)).toBe(TARGET_VERSION);
+    assert.deepEqual(migrate(db), []);
+    assert.equal(schemaVersion(db), TARGET_VERSION);
   });
 
-  it('leaves a database from a newer build completely alone', () => {
+  void it('leaves a database from a newer build completely alone', () => {
     // Downgrading by guessing at what a future step did destroys data; a
     // reported mismatch is recoverable, a mangled index is not.
     const db = legacyDb();
     db.pragma(`user_version = ${String(TARGET_VERSION + 5)}`);
-    expect(isFromFuture(db)).toBe(true);
-    expect(migrate(db)).toEqual([]);
-    expect(columns(db, 'chunks')).not.toContain('figureId');
+    assert.equal(isFromFuture(db), true);
+    assert.deepEqual(migrate(db), []);
+    assert.ok(!columns(db, 'chunks').includes('figureId'));
   });
 
-  it('does not report a current database as from the future', () => {
+  void it('does not report a current database as from the future', () => {
     const db = legacyDb();
     migrate(db);
-    expect(isFromFuture(db)).toBe(false);
+    assert.equal(isFromFuture(db), false);
   });
 });

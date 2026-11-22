@@ -3,10 +3,29 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>GRETTA</title>
+    <style>
+      #boot-placeholder {
+        font:
+          13px -apple-system,
+          'Segoe UI',
+          sans-serif;
+        color: #666;
+        padding: 16px;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #202020;
+        }
+        #boot-placeholder {
+          color: #adadad;
+        }
+      }
+    </style>
     <!-- Office.js must load from the CDN, synchronously, before the app bundle.
-         Outside an Office host (browser dev mode) it resolves with host: null,
-         which services/office/host.ts maps to { available: false }. -->
+         In browser dev mode (`pnpm dev:web` / Playwright) Vite strips this tag so
+         offline runs never block on the CDN. -->
     <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
   </head>
   <body>
@@ -15,19 +34,7 @@
            stays forever = HTML is fresh but the JS never ran; app replaces it
            = healthy; you never see it at all = Word served a STALE cached page
            (clear ~/Library/Containers/com.microsoft.Word/Data/Documents/wef). -->
-      <div
-        id="boot-placeholder"
-        style="
-          font:
-            13px -apple-system,
-            'Segoe UI',
-            sans-serif;
-          color: #666;
-          padding: 16px;
-        "
-      >
-        Loading GRETTA · build 2026-07-20a…
-      </div>
+      <div id="boot-placeholder">Loading GRETTA · build __GRETTA_BUILD__…</div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

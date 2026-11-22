@@ -1,9 +1,5 @@
-# GRETTA CI — the lighter gate (typecheck + unit/component tests).
-#
-# Intentionally not the full `pnpm check`: lint/format run fast locally and in
-# pre-commit, and `build` is covered by the type check plus the tests here, so
-# this stays quick on every push. To promote it to the full gate later, swap the
-# two run steps for a single `pnpm check`.
+# GRETTA CI — full architectural, unit/SQLite, bundle-boot, and manifest gate
+# (DECISIONS.md ADR-019 amendment).
 name: CI
 
 on:
@@ -21,7 +17,7 @@ concurrency:
 
 jobs:
   check:
-    name: typecheck + test
+    name: check + sqlite + boot smoke
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -45,5 +41,21 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Lint
+        run: pnpm lint
+
+      - name: Format check
+        run: pnpm format:check
+
       - name: Test
         run: pnpm test
+
+      - name: Test KB SQLite (single-process Node)
+        run: pnpm test:kb-sqlite
+
+      - name: Boot smoke + bundle budget
+        run: pnpm smoke:boot
+
+      - name: Validate Office manifest
+        continue-on-error: true
+        run: pnpm validate:manifest

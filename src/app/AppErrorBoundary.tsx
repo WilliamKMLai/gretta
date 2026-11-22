@@ -5,7 +5,9 @@
  * when Fluent or the theme layer is the thing that broke.
  */
 import { Component } from 'react';
-import type { ErrorInfo, ReactNode } from 'react';
+import type { CSSProperties, ErrorInfo, ReactNode } from 'react';
+import { formatCrashReport } from './bootDiagnostics';
+import { getServices } from './services';
 
 interface AppErrorBoundaryProps {
   children: ReactNode;
@@ -13,13 +15,24 @@ interface AppErrorBoundaryProps {
 
 interface AppErrorBoundaryState {
   error: Error | null;
+  copyState: 'idle' | 'copied' | 'failed';
 }
 
+const BUTTON_STYLE: CSSProperties = {
+  padding: '6px 14px',
+  border: '1px solid #7f1d1d',
+  borderRadius: 4,
+  background: '#fff',
+  color: '#7f1d1d',
+  font: 'inherit',
+  cursor: 'pointer',
+};
+
 export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundaryState> {
-  override state: AppErrorBoundaryState = { error: null };
+  override state: AppErrorBoundaryState = { error: null, copyState: 'idle' };
 
   static getDerivedStateFromError(error: Error): AppErrorBoundaryState {
-    return { error };
+    return { error, copyState: 'idle' };
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
@@ -27,8 +40,9 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
   }
 
   override render(): ReactNode {
-    const { error } = this.state;
+    const { error, copyState } = this.state;
     if (error === null) return this.props.children;
+    const report = formatCrashReport('Render error', error);
     return (
       <div
         role="alert"
@@ -58,28 +72,54 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
             overflow: 'auto',
           }}
         >
-          {error.stack ?? '(no stack trace available)'}
+          {report}
         </pre>
         <div style={{ marginBottom: 12 }}>
-          Copy the details above when reporting this, then try reloading the pane.
+          Copy the details above when reporting this, then try again or reload the pane.
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            location.reload();
-          }}
-          style={{
-            padding: '6px 14px',
-            border: '1px solid #7f1d1d',
-            borderRadius: 4,
-            background: '#fff',
-            color: '#7f1d1d',
-            font: 'inherit',
-            cursor: 'pointer',
-          }}
-        >
-          Reload pane
-        </button>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            onClick={() => {
+              void getServices()
+                .clipboard.copy(report)
+                .then(
+                  () => {
+                    this.setState({ copyState: 'copied' });
+                  },
+                  () => {
+                    this.setState({ copyState: 'failed' });
+                  },
+                );
+            }}
+            style={BUTTON_STYLE}
+          >
+            Copy diagnostics
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ error: null, copyState: 'idle' });
+            }}
+            style={BUTTON_STYLE}
+          >
+            Try again
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              location.reload();
+            }}
+            style={BUTTON_STYLE}
+          >
+            Reload pane
+          </button>
+          {copyState !== 'idle' && (
+            <span role="status" aria-live="polite" style={{ fontSize: 12 }}>
+              {copyState === 'copied' ? 'Copied to clipboard.' : 'Copy failed — select text above.'}
+            </span>
+          )}
+        </div>
       </div>
     );
   }

@@ -1,7 +1,8 @@
+import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import { SqliteStore, contentHash, type StoredChunk } from './store.sqlite.mts';
 
 const chunk = (source: string, text: string, embedding: number[]): StoredChunk => ({
@@ -12,7 +13,7 @@ const chunk = (source: string, text: string, embedding: number[]): StoredChunk =
   embedding,
 });
 
-describe('SqliteStore', () => {
+void describe('SqliteStore', () => {
   let dir: string;
   let store: SqliteStore;
 
@@ -25,7 +26,7 @@ describe('SqliteStore', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('round-trips a collection definition', () => {
+  void it('round-trips a collection definition', () => {
     store.upsertCollection({
       id: 'a',
       name: 'A',
@@ -33,7 +34,7 @@ describe('SqliteStore', () => {
       embeddingModel: 'm1',
       indexFigures: false,
     });
-    expect(store.getCollection('a')).toMatchObject({
+    assert.deepEqual(store.getCollection('a'), {
       id: 'a',
       name: 'A',
       folders: ['/tmp/x'],
@@ -43,7 +44,7 @@ describe('SqliteStore', () => {
     });
   });
 
-  it('stores chunks and recovers embeddings through the float32 blob', () => {
+  void it('stores chunks and recovers embeddings through the float32 blob', () => {
     store.upsertCollection({
       id: 'a',
       name: 'A',
@@ -53,12 +54,14 @@ describe('SqliteStore', () => {
     });
     store.replaceFile('a', 'doc.md', 'h1', [chunk('doc.md', 'hello', [0.5, -0.25, 1])]);
     const rows = store.allChunks(['a']);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.embedding).toEqual([0.5, -0.25, 1]);
-    expect(rows[0]?.collectionId).toBe('a');
+    assert.equal(rows.length, 1);
+    const first = rows[0];
+    assert.ok(first !== undefined);
+    assert.deepEqual(first.embedding, [0.5, -0.25, 1]);
+    assert.equal(first.collectionId, 'a');
   });
 
-  it('is the incremental key: hash comparison detects unchanged files', () => {
+  void it('is the incremental key: hash comparison detects unchanged files', () => {
     store.upsertCollection({
       id: 'a',
       name: 'A',
@@ -68,13 +71,13 @@ describe('SqliteStore', () => {
     });
     const hash = contentHash('same bytes');
     store.replaceFile('a', 'doc.md', hash, [chunk('doc.md', 'v1', [1, 0])]);
-    expect(store.fileHash('a', 'doc.md')).toBe(hash);
-    expect(store.fileHash('a', 'missing.md')).toBeNull();
-    expect(contentHash('same bytes')).toBe(hash);
-    expect(contentHash('other bytes')).not.toBe(hash);
+    assert.equal(store.fileHash('a', 'doc.md'), hash);
+    assert.equal(store.fileHash('a', 'missing.md'), null);
+    assert.equal(contentHash('same bytes'), hash);
+    assert.notEqual(contentHash('other bytes'), hash);
   });
 
-  it('replaces a changed file without duplicating its chunks', () => {
+  void it('replaces a changed file without duplicating its chunks', () => {
     store.upsertCollection({
       id: 'a',
       name: 'A',
@@ -87,12 +90,15 @@ describe('SqliteStore', () => {
       chunk('doc.md', 'v2a', [1, 0]),
       chunk('doc.md', 'v2b', [0, 1]),
     ]);
-    expect(store.counts('a')).toEqual({ fileCount: 1, chunkCount: 2 });
-    expect(store.allChunks(['a']).map((row) => row.text)).toEqual(['v2a', 'v2b']);
-    expect(store.fileHash('a', 'doc.md')).toBe('h2');
+    assert.deepEqual(store.counts('a'), { fileCount: 1, chunkCount: 2 });
+    assert.deepEqual(
+      store.allChunks(['a']).map((row) => row.text),
+      ['v2a', 'v2b'],
+    );
+    assert.equal(store.fileHash('a', 'doc.md'), 'h2');
   });
 
-  it('drops a removed file and reports remaining sources', () => {
+  void it('drops a removed file and reports remaining sources', () => {
     store.upsertCollection({
       id: 'a',
       name: 'A',
@@ -103,11 +109,11 @@ describe('SqliteStore', () => {
     store.replaceFile('a', 'one.md', 'h1', [chunk('one.md', 'x', [1, 0])]);
     store.replaceFile('a', 'two.md', 'h2', [chunk('two.md', 'y', [0, 1])]);
     store.removeFile('a', 'one.md');
-    expect(store.indexedSources('a')).toEqual(['two.md']);
-    expect(store.counts('a')).toEqual({ fileCount: 1, chunkCount: 1 });
+    assert.deepEqual(store.indexedSources('a'), ['two.md']);
+    assert.deepEqual(store.counts('a'), { fileCount: 1, chunkCount: 1 });
   });
 
-  it('invalidates stored vectors and resets lastIndexedAt when changing embedding model', () => {
+  void it('invalidates stored vectors and resets lastIndexedAt when changing embedding model', () => {
     store.upsertCollection({
       id: 'a',
       name: 'A',
@@ -124,12 +130,12 @@ describe('SqliteStore', () => {
       embeddingModel: 'm2',
       indexFigures: false,
     });
-    expect(store.counts('a')).toEqual({ fileCount: 0, chunkCount: 0 });
-    expect(store.getCollection('a')?.embeddingModel).toBe('m2');
-    expect(store.getCollection('a')?.lastIndexedAt).toBeNull();
+    assert.deepEqual(store.counts('a'), { fileCount: 0, chunkCount: 0 });
+    assert.equal(store.getCollection('a')?.embeddingModel, 'm2');
+    assert.equal(store.getCollection('a')?.lastIndexedAt, null);
   });
 
-  it('clears cached .tex macro state when clearing a collection', () => {
+  void it('clears cached .tex macro state when clearing a collection', () => {
     store.upsertCollection({
       id: 'a',
       name: 'A',
@@ -138,12 +144,12 @@ describe('SqliteStore', () => {
       indexFigures: false,
     });
     store.setTexMacroHash('a', 'macro-fingerprint');
-    expect(store.getTexMacroHash('a')).toBe('macro-fingerprint');
+    assert.equal(store.getTexMacroHash('a'), 'macro-fingerprint');
     store.clearCollection('a');
-    expect(store.getTexMacroHash('a')).toBeNull();
+    assert.equal(store.getTexMacroHash('a'), null);
   });
 
-  it('keeps vectors when a rename leaves the model untouched', () => {
+  void it('keeps vectors when a rename leaves the model untouched', () => {
     store.upsertCollection({
       id: 'a',
       name: 'A',
@@ -159,10 +165,10 @@ describe('SqliteStore', () => {
       embeddingModel: 'm1',
       indexFigures: false,
     });
-    expect(store.counts('a')).toEqual({ fileCount: 1, chunkCount: 1 });
+    assert.deepEqual(store.counts('a'), { fileCount: 1, chunkCount: 1 });
   });
 
-  it('scopes chunks per collection and deletes one without touching the other', () => {
+  void it('scopes chunks per collection and deletes one without touching the other', () => {
     store.upsertCollection({
       id: 'a',
       name: 'A',
@@ -179,15 +185,18 @@ describe('SqliteStore', () => {
     });
     store.replaceFile('a', 'a.md', 'h', [chunk('a.md', 'in a', [1, 0])]);
     store.replaceFile('b', 'b.md', 'h', [chunk('b.md', 'in b', [0, 1])]);
-    expect(store.allChunks(['a']).map((r) => r.text)).toEqual(['in a']);
-    expect(store.allChunks(['a', 'b'])).toHaveLength(2);
-    expect(store.allChunks([])).toEqual([]);
+    assert.deepEqual(
+      store.allChunks(['a']).map((r) => r.text),
+      ['in a'],
+    );
+    assert.equal(store.allChunks(['a', 'b']).length, 2);
+    assert.deepEqual(store.allChunks([]), []);
     store.deleteCollection('a');
-    expect(store.getCollection('a')).toBeNull();
-    expect(store.counts('b')).toEqual({ fileCount: 1, chunkCount: 1 });
+    assert.equal(store.getCollection('a'), null);
+    assert.deepEqual(store.counts('b'), { fileCount: 1, chunkCount: 1 });
   });
 
-  it('persists across reopen (survives a companion restart)', () => {
+  void it('persists across reopen (survives a companion restart)', () => {
     const file = join(dir, 'persist.sqlite3');
     const first = new SqliteStore(file);
     first.upsertCollection({
@@ -202,13 +211,16 @@ describe('SqliteStore', () => {
     first.close();
 
     const second = new SqliteStore(file);
-    expect(second.getCollection('a')?.lastIndexedAt).toBe('2026-01-01T00:00:00.000Z');
-    expect(second.allChunks(['a']).map((row) => row.text)).toEqual(['kept']);
+    assert.equal(second.getCollection('a')?.lastIndexedAt, '2026-01-01T00:00:00.000Z');
+    assert.deepEqual(
+      second.allChunks(['a']).map((row) => row.text),
+      ['kept'],
+    );
     second.close();
   });
 
-  describe('chunkVectors', () => {
-    it('L2-normalizes each row and packs them contiguously', () => {
+  void describe('chunkVectors', () => {
+    void it('L2-normalizes each row and packs them contiguously', () => {
       store.upsertCollection({
         id: 'a',
         name: 'A',
@@ -221,16 +233,16 @@ describe('SqliteStore', () => {
         chunk('doc.md', 'two', [0, 2]), // norm 2
       ]);
       const { matrix, rowIds, dims } = store.chunkVectors(['a']);
-      expect(dims).toBe(2);
-      expect(rowIds).toHaveLength(2);
-      const [a0, a1, b0, b1] = Array.from(matrix);
-      expect(a0).toBeCloseTo(0.6, 5);
-      expect(a1).toBeCloseTo(0.8, 5);
-      expect(b0).toBeCloseTo(0, 5);
-      expect(b1).toBeCloseTo(1, 5);
+      assert.equal(dims, 2);
+      assert.equal(rowIds.length, 2);
+      const [a0 = NaN, a1 = NaN, b0 = NaN, b1 = NaN] = Array.from(matrix);
+      assert.ok(Math.abs(a0 - 0.6) < 1e-5);
+      assert.ok(Math.abs(a1 - 0.8) < 1e-5);
+      assert.ok(Math.abs(b0 - 0) < 1e-5);
+      assert.ok(Math.abs(b1 - 1) < 1e-5);
     });
 
-    it('leaves a zero vector as zeros instead of dividing by zero', () => {
+    void it('leaves a zero vector as zeros instead of dividing by zero', () => {
       store.upsertCollection({
         id: 'a',
         name: 'A',
@@ -240,10 +252,10 @@ describe('SqliteStore', () => {
       });
       store.replaceFile('a', 'doc.md', 'h1', [chunk('doc.md', 'zero', [0, 0])]);
       const { matrix } = store.chunkVectors(['a']);
-      expect(Array.from(matrix)).toEqual([0, 0]);
+      assert.deepEqual(Array.from(matrix), [0, 0]);
     });
 
-    it('returns an empty matrix for no collection ids or an empty collection', () => {
+    void it('returns an empty matrix for no collection ids or an empty collection', () => {
       store.upsertCollection({
         id: 'a',
         name: 'A',
@@ -251,15 +263,19 @@ describe('SqliteStore', () => {
         embeddingModel: 'm1',
         indexFigures: false,
       });
-      expect(store.chunkVectors([])).toEqual({ matrix: new Float32Array(0), rowIds: [], dims: 0 });
-      expect(store.chunkVectors(['a'])).toEqual({
+      assert.deepEqual(store.chunkVectors([]), {
+        matrix: new Float32Array(0),
+        rowIds: [],
+        dims: 0,
+      });
+      assert.deepEqual(store.chunkVectors(['a']), {
         matrix: new Float32Array(0),
         rowIds: [],
         dims: 0,
       });
     });
 
-    it('skips rows whose stored dimension disagrees with the first row', () => {
+    void it('skips rows whose stored dimension disagrees with the first row', () => {
       store.upsertCollection({
         id: 'a',
         name: 'A',
@@ -272,11 +288,11 @@ describe('SqliteStore', () => {
       store.replaceFile('a', 'one.md', 'h1', [chunk('one.md', 'a', [1, 0, 0])]);
       store.replaceFile('a', 'two.md', 'h2', [chunk('two.md', 'b', [1, 0])]);
       const { rowIds, dims } = store.chunkVectors(['a']);
-      expect(dims).toBe(3);
-      expect(rowIds).toHaveLength(1);
+      assert.equal(dims, 3);
+      assert.equal(rowIds.length, 1);
     });
 
-    it('scopes to the requested collections only', () => {
+    void it('scopes to the requested collections only', () => {
       store.upsertCollection({
         id: 'a',
         name: 'A',
@@ -293,13 +309,13 @@ describe('SqliteStore', () => {
       });
       store.replaceFile('a', 'a.md', 'h', [chunk('a.md', 'in a', [1, 0])]);
       store.replaceFile('b', 'b.md', 'h', [chunk('b.md', 'in b', [0, 1])]);
-      expect(store.chunkVectors(['a']).rowIds).toHaveLength(1);
-      expect(store.chunkVectors(['a', 'b']).rowIds).toHaveLength(2);
+      assert.equal(store.chunkVectors(['a']).rowIds.length, 1);
+      assert.equal(store.chunkVectors(['a', 'b']).rowIds.length, 2);
     });
   });
 
-  describe('chunksByRowIds', () => {
-    it('round-trips rowids from chunkVectors back to full rows', () => {
+  void describe('chunksByRowIds', () => {
+    void it('round-trips rowids from chunkVectors back to full rows', () => {
       store.upsertCollection({
         id: 'a',
         name: 'A',
@@ -313,12 +329,15 @@ describe('SqliteStore', () => {
       ]);
       const { rowIds } = store.chunkVectors(['a']);
       const rows = store.chunksByRowIds(rowIds);
-      expect(rows).toHaveLength(2);
-      expect(rows.map((r) => r.text).sort()).toEqual(['first chunk', 'second chunk']);
-      expect(rows.every((r) => r.collectionId === 'a')).toBe(true);
+      assert.equal(rows.length, 2);
+      assert.deepEqual(rows.map((r) => r.text).sort(), ['first chunk', 'second chunk']);
+      assert.equal(
+        rows.every((r) => r.collectionId === 'a'),
+        true,
+      );
     });
 
-    it('returns [] for an empty rowid list and silently skips ids that no longer exist', () => {
+    void it('returns [] for an empty rowid list and silently skips ids that no longer exist', () => {
       store.upsertCollection({
         id: 'a',
         name: 'A',
@@ -327,13 +346,13 @@ describe('SqliteStore', () => {
         indexFigures: false,
       });
       store.replaceFile('a', 'doc.md', 'h1', [chunk('doc.md', 'x', [1, 0])]);
-      expect(store.chunksByRowIds([])).toEqual([]);
+      assert.deepEqual(store.chunksByRowIds([]), []);
       const { rowIds } = store.chunkVectors(['a']);
-      expect(store.chunksByRowIds([...rowIds, 999_999])).toHaveLength(1);
+      assert.equal(store.chunksByRowIds([...rowIds, 999_999]).length, 1);
     });
   });
 
-  it('updates a figure chunk in place via figureId without disturbing sibling chunks', () => {
+  void it('updates a figure chunk in place via figureId without disturbing sibling chunks', () => {
     store.upsertCollection({
       id: 'a',
       name: 'A',
@@ -354,6 +373,9 @@ describe('SqliteStore', () => {
     ]);
     store.updateChunkForFigure('fig-1', 'Figure 1.\n\nDescribed plot.', [0.6, 0.8]);
     const chunks = store.allChunks(['a']);
-    expect(chunks.map((c) => c.text)).toEqual(['prose', 'Figure 1.\n\nDescribed plot.']);
+    assert.deepEqual(
+      chunks.map((c) => c.text),
+      ['prose', 'Figure 1.\n\nDescribed plot.'],
+    );
   });
 });

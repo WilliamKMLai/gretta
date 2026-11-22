@@ -2,8 +2,10 @@ import {
   APP_SHELL_ID,
   armCommitWatchdog,
   auditVisibilityChain,
+  formatCrashReport,
   markAppCommitted,
   markAppMounted,
+  noteBootInfo,
   paintBootFailure,
   resetBootDiagnosticsForTests,
 } from './bootDiagnostics';
@@ -60,6 +62,22 @@ function mountShell(size: { width: number; height: number }): HTMLElement {
 
 const panelText = (): string => document.getElementById(PANEL_ID)?.textContent ?? '';
 
+describe('formatCrashReport', () => {
+  it('combines build stamp, console ring (including noteBootInfo), stack, and userAgent', () => {
+    noteBootInfo('host=Word platform=Mac mode=https');
+    console.warn('slow probe');
+    const error = new Error('crash in widget');
+    const report = formatCrashReport('Render error', error);
+
+    expect(report).toContain('GRETTA build:');
+    expect(report).toContain('Render error: crash in widget');
+    expect(report).toContain(error.stack ?? 'crash in widget');
+    expect(report).toContain('[boot] host=Word platform=Mac mode=https');
+    expect(report).toContain('[warn] slow probe');
+    expect(report).toContain(navigator.userAgent);
+  });
+});
+
 describe('bootDiagnostics reports', () => {
   it('paints a hiding-proof report before mount', () => {
     paintBootFailure('Bootstrap', new Error('boom at start'));
@@ -69,6 +87,40 @@ describe('bootDiagnostics reports', () => {
     expect(panel?.style.getPropertyPriority('visibility')).toBe('important');
     expect(panelText()).toContain("GRETTA couldn't start");
     expect(panelText()).toContain('Bootstrap: boom at start');
+    expect(panelText()).toContain('Copy diagnostics');
+  });
+
+  it('copies diagnostics via navigator.clipboard and falls back to execCommand', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    noteBootInfo('host=Word');
+    paintBootFailure('Bootstrap', new Error('clipboard check'));
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(`#${PANEL_ID} button`));
+    const copyBtn = buttons.find((b) => b.textContent === 'Copy diagnostics');
+    expect(copyBtn).toBeDefined();
+    copyBtn?.click();
+
+    await vi.waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(panelText()).toContain('Copied to clipboard.');
+    });
+    expect(writeText.mock.calls[0]?.[0]).toContain('[boot] host=Word');
+
+    // Fallback path when Clipboard API rejects in restricted webviews.
+    writeText.mockRejectedValueOnce(new Error('NotAllowedError'));
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: execCommand,
+    });
+    copyBtn?.click();
+    await vi.waitFor(() => {
+      expect(execCommand).toHaveBeenCalledWith('copy');
+    });
   });
 
   it('stays visible even when a stylesheet hides <html>', () => {
