@@ -52,6 +52,43 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
+  if (import.meta.env.VITE_OFFICE_MOCK === '1') {
+    const mock = window.__grettaMockOffice;
+    if (mock !== undefined) {
+      mock.setHostAvailable(hostInfo.available);
+      const { DevDocumentWorkbench, DevHostApp } = await import('./app/DevDocumentWorkbench');
+      // Side-by-side flex wrapper beside #root — never overlaying #gretta-app,
+      // so bootDiagnostics paintProbe always sees #gretta-app unobscured.
+      const layout = document.createElement('div');
+      layout.id = 'dev-workbench-layout';
+      layout.style.cssText =
+        'display:flex;flex-direction:row;width:100%;height:100%;overflow:hidden;';
+      const workbenchHost = document.createElement('div');
+      workbenchHost.id = 'dev-workbench-root';
+      workbenchHost.style.cssText = 'height:100%;flex-shrink:0;display:flex;';
+      container.style.flex = '1 1 320px';
+      container.style.minWidth = '0';
+      container.parentElement?.insertBefore(layout, container);
+      layout.append(workbenchHost, container);
+
+      createRoot(workbenchHost).render(
+        <StrictMode>
+          <DevDocumentWorkbench mock={mock} />
+        </StrictMode>,
+      );
+      createRoot(container).render(
+        <StrictMode>
+          <AppErrorBoundary>
+            <DevHostApp mock={mock} />
+          </AppErrorBoundary>
+        </StrictMode>,
+      );
+      markAppMounted();
+      armCommitWatchdog();
+      return;
+    }
+  }
+
   createRoot(container).render(
     <StrictMode>
       <AppErrorBoundary>

@@ -8,7 +8,7 @@
  * | ------------------------------------------------------------- | --- |
  * | Document.getSelection · Range.text/insertText/select          | 1.1 |
  * | Range.paragraphs · Body.text/insertText · Font.highlightColor | 1.1 |
- * | Range.insertComment                                           | 1.4 |
+ * | Range.insertComment · Document.changeTrackingMode             | 1.4 |
  *
  * Why the manifest still requires **1.3** even though every core member is
  * 1.1: under sets 1.1/1.2, `paragraphs` collections **exclude paragraphs
@@ -23,6 +23,9 @@ export const WORD_API_BASELINE = '1.3';
 
 /** Runtime-gated set for `createComment` (Range.insertComment). */
 export const WORD_API_COMMENTS = '1.4';
+
+/** Runtime-gated set for `replaceSelectionTracked` (Document.changeTrackingMode). */
+export const WORD_API_TRACKED_CHANGES = '1.4';
 
 /**
  * Compares dotted requirement-set versions numerically ("1.10" > "1.4" —

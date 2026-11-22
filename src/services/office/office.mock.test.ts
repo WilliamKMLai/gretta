@@ -98,4 +98,58 @@ describe('MockOfficeService', () => {
     await expect(mock.getDocument()).rejects.toBeInstanceOf(OfficeError);
     await expect(mock.getDocument()).resolves.toBe(DOC);
   });
+
+  it('replaceSelectionTracked logs the tracked diff and updates text when WordApi 1.4 is supported', async () => {
+    const mock = makeMock();
+    mock.selectText('Second one follows.');
+    await mock.replaceSelectionTracked('Revised second paragraph.');
+    const state = mock.getState();
+    expect(state.text).toBe(
+      'First paragraph here.\nRevised second paragraph.\nThird closes the file.',
+    );
+    expect(state.trackedChanges).toEqual([
+      {
+        before: 'Second one follows.',
+        after: 'Revised second paragraph.',
+        start: DOC.indexOf('Second one follows.'),
+      },
+    ]);
+  });
+
+  it('rejects replaceSelectionTracked with api-unsupported below WordApi 1.4', async () => {
+    const mock = makeMock({ supportedSets: { WordApi: '1.3' } });
+    const failure = await mock.replaceSelectionTracked('nope').catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(OfficeError);
+    expect((failure as OfficeError).kind).toBe('api-unsupported');
+  });
+
+  it('notifies subscribers on state mutations and supports images and host toggles', async () => {
+    const mock = makeMock();
+    const events: number[] = [];
+    const unsubscribe = mock.subscribe(() => {
+      events.push(events.length + 1);
+    });
+
+    mock.setSelectedImages({
+      images: [{ name: 'fig1.png', mediaType: 'image/png', dataBase64: 'AAAB' }],
+      undecodable: ['image/x-wmf'],
+    });
+    await expect(mock.getSelectedImages()).resolves.toEqual({
+      images: [{ name: 'fig1.png', mediaType: 'image/png', dataBase64: 'AAAB' }],
+      undecodable: ['image/x-wmf'],
+    });
+
+    mock.setHostAvailable(false);
+    await expect(mock.ready()).resolves.toMatchObject({ available: false, host: 'unknown' });
+    mock.setHostAvailable(true);
+    await expect(mock.ready()).resolves.toMatchObject({ available: true, host: 'Word' });
+
+    await mock.setDocumentSetting('gretta:kbCollections', '["col-1"]');
+    expect(mock.getState().documentSettings).toEqual({ 'gretta:kbCollections': '["col-1"]' });
+
+    expect(events.length).toBe(4);
+    unsubscribe();
+    mock.setSelection(0, 5);
+    expect(events.length).toBe(4);
+  });
 });
