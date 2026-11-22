@@ -21,9 +21,9 @@
  */
 import { execSync, spawnSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
@@ -39,6 +39,19 @@ const pinnedPnpm =
 const CERT_DAYS = 365;
 const MIN_CERT_DAYS_REMAINING = 7;
 const MS_PER_DAY = 86_400_000;
+
+export const MIN_NODE_MAJOR = 22;
+export const MIN_NODE_MINOR = 13;
+
+/** Returns `true` when a Node version string (`22.14.0` or `v22.14.0`) meets `>= 22.13`. */
+export function isSupportedNodeVersion(rawVersion = process.versions.node) {
+  const cleaned = String(rawVersion).trim().replace(/^v/iu, '');
+  const [rawMajor = '', rawMinor = ''] = cleaned.split('.');
+  if (!/^\d+$/u.test(rawMajor) || !/^\d+$/u.test(rawMinor)) return false;
+  const major = Number.parseInt(rawMajor, 10);
+  const minor = Number.parseInt(rawMinor, 10);
+  return major > MIN_NODE_MAJOR || (major === MIN_NODE_MAJOR && minor >= MIN_NODE_MINOR);
+}
 
 /** Matches `EMBEDDING_HINTS` in `src/features/knowledgebase/embeddingModels.ts`. */
 export const EMBEDDING_MODEL_RE = /embed|bge|minilm|gte|e5|arctic|mxbai|nomic/iu;
@@ -144,14 +157,34 @@ async function main() {
   console.log(`except your package manager.${RESET}`);
 
   step('1. Node');
-  const [rawMajor = '0', rawMinor = '0'] = process.versions.node.split('.');
-  const nodeMajor = Number.parseInt(rawMajor, 10);
-  const nodeMinor = Number.parseInt(rawMinor, 10);
-  if (nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 13)) {
+  if (isSupportedNodeVersion(process.versions.node)) {
     ok(`Node ${process.versions.node}`);
   } else {
-    fail(`Node ${process.versions.node} is too old — GRETTA needs Node 22.13 or newer.`);
-    hint('Install Node from https://nodejs.org, or run this in Terminal: brew install node');
+    fail(
+      `Node ${process.versions.node} is too old — GRETTA needs Node ${String(MIN_NODE_MAJOR)}.${String(MIN_NODE_MINOR)} or newer.`,
+    );
+    hint('Install Node from https://nodejs.org, or on macOS run: ./scripts/install-mac.sh');
+  }
+
+  const grettaBinDir = join(homedir(), '.gretta', 'bin');
+  if (!isWindows && existsSync(grettaBinDir)) {
+    const currentPath = process.env.PATH ?? '';
+    if (!currentPath.split(delimiter).includes(grettaBinDir)) {
+      process.env.PATH = `${grettaBinDir}${delimiter}${currentPath}`;
+    }
+  }
+  if (isMac) {
+    for (const ollamaResources of [
+      '/Applications/Ollama.app/Contents/Resources',
+      join(homedir(), 'Applications', 'Ollama.app', 'Contents', 'Resources'),
+    ]) {
+      if (existsSync(ollamaResources)) {
+        const currentPath = process.env.PATH ?? '';
+        if (!currentPath.split(delimiter).includes(ollamaResources)) {
+          process.env.PATH = `${currentPath}${delimiter}${ollamaResources}`;
+        }
+      }
+    }
   }
 
   step('2. Package manager');
@@ -161,7 +194,17 @@ async function main() {
   } else {
     warn(`pnpm is not installed. Installing ${pinnedPnpm} now via corepack.`);
     try {
-      run(`corepack enable && corepack prepare ${pinnedPnpm} --activate`);
+      process.env.COREPACK_ENABLE_DOWNLOAD_PROMPT = '0';
+      if (isWindows) {
+        run(`corepack enable && corepack prepare ${pinnedPnpm} --activate`);
+      } else {
+        mkdirSync(grettaBinDir, { recursive: true });
+        process.env.PATH = `${grettaBinDir}${delimiter}${process.env.PATH ?? ''}`;
+        execSync(
+          `corepack enable --install-directory "${grettaBinDir}" && corepack prepare ${pinnedPnpm} --activate`,
+          { cwd: repoRoot, stdio: 'inherit', env: process.env },
+        );
+      }
       ok('pnpm installed');
     } catch {
       fail('Could not install pnpm automatically.');
@@ -285,14 +328,16 @@ async function main() {
 
   console.log(`\n${BOLD}${failures === 0 ? 'Ready.' : 'Setup incomplete.'}${RESET}`);
   if (failures === 0) {
-    console.log(`\nNext: run this in Terminal: ${BOLD}pnpm start${RESET}`);
-    console.log(
-      `${DIM}Then open Word, restart it once when prompted, go to the Home tab, and find GRETTA under Add-ins.${RESET}`,
-    );
-    console.log(
-      `\n${DIM}Optional — keep GRETTA running quietly in the background at login (no open terminal window needed):${RESET}`,
-    );
-    console.log(`  ${BOLD}pnpm service:install${RESET}\n`);
+    if (process.env.GRETTA_FROM_INSTALLER !== '1') {
+      console.log(`\nNext: run this in Terminal: ${BOLD}pnpm start${RESET}`);
+      console.log(
+        `${DIM}Then open Word, restart it once when prompted, go to the Home tab, and find GRETTA under Add-ins.${RESET}`,
+      );
+      console.log(
+        `\n${DIM}Optional — keep GRETTA running quietly in the background at login (no open terminal window needed):${RESET}`,
+      );
+      console.log(`  ${BOLD}pnpm service:install${RESET}\n`);
+    }
   } else {
     const noun = failures === 1 ? 'thing above needs' : 'things above need';
     console.log(
