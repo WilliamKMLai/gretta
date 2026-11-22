@@ -37,6 +37,7 @@ import { LiteratureSection } from './LiteratureSection';
 
 const useStyles = makeStyles({
   group: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
+  heading: { margin: 0 },
   root: {
     display: 'flex',
     flexDirection: 'column',
@@ -87,7 +88,9 @@ export function SettingsPanel({ platform }: SettingsPanelProps): ReactElement {
        */}
       <Accordion collapsible>
         <AccordionItem value="generation">
-          <AccordionHeader size="large">Generation</AccordionHeader>
+          <AccordionHeader as="h3" size="large">
+            Generation
+          </AccordionHeader>
           <AccordionPanel>
             <div className={styles.group}>
               <GenerationSection {...settingsForm} />
@@ -99,7 +102,9 @@ export function SettingsPanel({ platform }: SettingsPanelProps): ReactElement {
       <Divider />
 
       <div className={styles.group}>
-        <Subtitle2>Response handling</Subtitle2>
+        <Subtitle2 as="h3" className={styles.heading}>
+          Response handling
+        </Subtitle2>
         <Switch
           label="Stream tokens live"
           checked={watch('streaming')}
@@ -134,7 +139,9 @@ export function SettingsPanel({ platform }: SettingsPanelProps): ReactElement {
       <Divider />
 
       <div className={styles.group}>
-        <Subtitle2>Appearance</Subtitle2>
+        <Subtitle2 as="h3" className={styles.heading}>
+          Appearance
+        </Subtitle2>
         <Field label="Theme">
           <RadioGroup
             value={watch('theme')}
@@ -151,7 +158,9 @@ export function SettingsPanel({ platform }: SettingsPanelProps): ReactElement {
       </div>
 
       <Divider />
-      <Subtitle2>Keyboard shortcuts</Subtitle2>
+      <Subtitle2 as="h3" className={styles.heading}>
+        Keyboard shortcuts
+      </Subtitle2>
       <div className={styles.shortcuts}>
         <span>
           <Kbd>⌘/Ctrl</Kbd> + <Kbd>Enter</Kbd>

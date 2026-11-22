@@ -21,9 +21,9 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalS,
     overflowWrap: 'anywhere',
   },
-  h1: { fontSize: tokens.fontSizeBase500, fontWeight: tokens.fontWeightSemibold },
-  h2: { fontSize: tokens.fontSizeBase400, fontWeight: tokens.fontWeightSemibold },
-  h3: { fontSize: tokens.fontSizeBase300, fontWeight: tokens.fontWeightSemibold },
+  h1: { fontSize: tokens.fontSizeBase500, fontWeight: tokens.fontWeightSemibold, margin: 0 },
+  h2: { fontSize: tokens.fontSizeBase400, fontWeight: tokens.fontWeightSemibold, margin: 0 },
+  h3: { fontSize: tokens.fontSizeBase300, fontWeight: tokens.fontWeightSemibold, margin: 0 },
   paragraph: { whiteSpace: 'pre-wrap' },
   code: {
     fontFamily: tokens.fontFamilyMonospace,
@@ -41,6 +41,7 @@ const useStyles = makeStyles({
     padding: `0 ${tokens.spacingHorizontalXXS}`,
   },
   quote: {
+    margin: 0,
     borderLeft: `3px solid ${tokens.colorNeutralStroke2}`,
     paddingLeft: tokens.spacingHorizontalS,
     color: tokens.colorNeutralForeground2,
@@ -85,11 +86,24 @@ function Block({ block }: { block: MarkdownBlock }): ReactNode {
   const styles = useStyles();
   switch (block.type) {
     case 'heading': {
-      const cls = block.level === 1 ? styles.h1 : block.level === 2 ? styles.h2 : styles.h3;
+      if (block.level === 1) {
+        return (
+          <h3 className={styles.h1}>
+            <Inline nodes={block.inline} />
+          </h3>
+        );
+      }
+      if (block.level === 2) {
+        return (
+          <h4 className={styles.h2}>
+            <Inline nodes={block.inline} />
+          </h4>
+        );
+      }
       return (
-        <div className={cls}>
+        <h5 className={styles.h3}>
           <Inline nodes={block.inline} />
-        </div>
+        </h5>
       );
     }
     case 'paragraph':
@@ -102,9 +116,9 @@ function Block({ block }: { block: MarkdownBlock }): ReactNode {
       return <pre className={styles.code}>{block.value}</pre>;
     case 'quote':
       return (
-        <div className={styles.quote}>
+        <blockquote className={styles.quote}>
           <Inline nodes={block.inline} />
-        </div>
+        </blockquote>
       );
     case 'list': {
       const items = block.items.map((item, index) => (

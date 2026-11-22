@@ -51,7 +51,19 @@ export function ConnectionBanner({
           Retry
         </Button>
         {onOpenSettings === undefined ? null : (
-          <Button appearance="secondary" size="small" onClick={onOpenSettings}>
+          <Button
+            appearance="secondary"
+            size="small"
+            onClick={() => {
+              onOpenSettings();
+              setTimeout(() => {
+                const heading =
+                  document.querySelector<HTMLElement>('main h1, main h2') ??
+                  document.querySelector<HTMLElement>('h1, h2');
+                heading?.focus();
+              }, 0);
+            }}
+          >
             Open settings
           </Button>
         )}

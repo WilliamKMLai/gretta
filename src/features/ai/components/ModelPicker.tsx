@@ -4,10 +4,31 @@
  * persisted source of truth for "the current model". Loading, error, and
  * empty states are explicit (Phase 6 exit item).
  */
+import { useEffect, useMemo } from 'react';
 import type { ReactElement } from 'react';
 import { Dropdown, Option, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
 import { useSettingsStore } from '../../settings';
 import { useModels } from '../../../hooks/useOllamaQueries';
+
+/**
+ * Embedding-only model substrings (matching features/knowledgebase/embeddingModels.ts;
+ * kept local so features/ai stays decoupled from features/knowledgebase internals).
+ */
+const EMBEDDING_HINTS = [
+  'embed',
+  'bge',
+  'gte-',
+  'e5-',
+  'minilm',
+  'nomic',
+  'mxbai',
+  'snowflake-arctic',
+] as const;
+
+function looksLikeEmbeddingModel(name: string): boolean {
+  const lower = name.toLowerCase();
+  return EMBEDDING_HINTS.some((hint) => lower.includes(hint));
+}
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS, minWidth: 0 },
@@ -22,11 +43,31 @@ export function ModelPicker(): ReactElement {
   const selected = useSettingsStore((state) => state.defaultModel);
   const setSettings = useSettingsStore((state) => state.setSettings);
 
+  const chatModels = useMemo(
+    () =>
+      (models.data ?? []).filter(
+        (model) => !looksLikeEmbeddingModel(model.name) || model.name === selected,
+      ),
+    [models.data, selected],
+  );
+
+  const firstChatModel = useMemo(
+    () => (models.data ?? []).find((model) => !looksLikeEmbeddingModel(model.name)),
+    [models.data],
+  );
+
+  useEffect(() => {
+    if (selected !== null) return;
+    if (firstChatModel !== undefined) {
+      setSettings({ defaultModel: firstChatModel.name });
+    }
+  }, [selected, firstChatModel, setSettings]);
+
   const placeholder = models.isPending
     ? 'Loading models…'
     : models.isError
       ? 'Ollama unreachable'
-      : models.data.length === 0
+      : chatModels.length === 0
         ? 'No models installed'
         : 'Select a model';
 
@@ -36,7 +77,7 @@ export function ModelPicker(): ReactElement {
         className={styles.dropdown}
         aria-label="Model"
         placeholder={placeholder}
-        disabled={models.isPending || models.isError || models.data.length === 0}
+        disabled={models.isPending || models.isError || chatModels.length === 0}
         value={selected ?? ''}
         selectedOptions={selected === null ? [] : [selected]}
         onOptionSelect={(_, data) => {
@@ -46,7 +87,7 @@ export function ModelPicker(): ReactElement {
         }}
         {...(models.isPending ? { expandIcon: <Spinner size="extra-tiny" /> } : {})}
       >
-        {(models.data ?? []).map((model) => (
+        {chatModels.map((model) => (
           <Option key={model.name} value={model.name} text={model.name}>
             {model.name}
             {model.parameterSize === null ? '' : ` · ${model.parameterSize}`}
@@ -57,7 +98,7 @@ export function ModelPicker(): ReactElement {
         <Text size={200} className={styles.error}>
           Can't load models — check the connection banner.
         </Text>
-      ) : (models.data?.length ?? 0) === 0 && !models.isPending ? (
+      ) : chatModels.length === 0 && !models.isPending ? (
         <Text size={200} className={styles.hint}>
           Install one with `ollama pull llama3.1:8b`.
         </Text>

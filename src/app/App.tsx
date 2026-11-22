@@ -13,11 +13,14 @@ import {
   Button,
   FluentProvider,
   ToggleButton,
+  Toolbar,
   Tooltip,
   mergeClasses,
   Toaster,
   makeStyles,
+  teamsHighContrastTheme,
   tokens,
+  webDarkTheme,
 } from '@fluentui/react-components';
 import {
   AddRegular,
@@ -93,8 +96,12 @@ const useStyles = makeStyles({
     lineHeight: 1.2,
     color: tokens.colorNeutralForeground1,
     userSelect: 'none',
+    '@media (max-width: 330px)': {
+      display: 'none',
+    },
   },
   spacer: { flexGrow: 1 },
+  navToolbar: { padding: 0, gap: tokens.spacingHorizontalXXS },
   pickers: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS },
   picker: { flexGrow: 1, flexBasis: '140px', minWidth: 0 },
   main: {
@@ -126,7 +133,14 @@ export function App({ hostInfo }: AppProps): ReactElement {
   return (
     <FluentProvider theme={theme}>
       <QueryClientProvider client={queryClient}>
-        <div id={APP_SHELL_ID} className={styles.root}>
+        <div
+          id={APP_SHELL_ID}
+          className={styles.root}
+          style={{
+            colorScheme:
+              theme === webDarkTheme || theme === teamsHighContrastTheme ? 'dark' : 'light',
+          }}
+        >
           <Toaster toasterId={APP_TOASTER_ID} />
           <header
             className={mergeClasses(
@@ -155,65 +169,67 @@ export function App({ hostInfo }: AppProps): ReactElement {
                * somewhere you had to already be, and the banner one overlapped
                * its own text.
                */}
-              <Tooltip content="New prompt" relationship="label" withArrow>
-                <Button
-                  appearance="subtle"
-                  icon={<AddRegular />}
-                  aria-label="New prompt"
-                  onClick={() => {
-                    abortActiveGeneration();
-                    useStreamStore.getState().reset();
-                    useAttachmentsStore.getState().clear();
-                    useHistoryStore.getState().setActiveRecord(null);
-                    useUiStore.getState().setDraft('');
-                    setView('chat');
-                  }}
-                />
-              </Tooltip>
-              <Tooltip content="Past generations" relationship="label" withArrow>
-                <ToggleButton
-                  appearance="subtle"
-                  icon={<HistoryRegular />}
-                  aria-label="History"
-                  checked={view === 'history'}
-                  onClick={() => {
-                    toggle('history');
-                  }}
-                />
-              </Tooltip>
-              <Tooltip content="Knowledge base" relationship="label" withArrow>
-                <ToggleButton
-                  appearance="subtle"
-                  icon={<LibraryRegular />}
-                  aria-label="Knowledge base"
-                  checked={view === 'knowledge-base'}
-                  onClick={() => {
-                    toggle('knowledge-base');
-                  }}
-                />
-              </Tooltip>
-              <Tooltip content="Find literature" relationship="label" withArrow>
-                <ToggleButton
-                  appearance="subtle"
-                  icon={<BookSearchRegular />}
-                  aria-label="Literature"
-                  checked={view === 'literature'}
-                  onClick={() => {
-                    toggle('literature');
-                  }}
-                />
-              </Tooltip>
-              <Tooltip content="Settings" relationship="label" withArrow>
-                <ToggleButton
-                  appearance="subtle"
-                  icon={<SettingsRegular />}
-                  aria-label="Settings"
-                  checked={view === 'settings'}
-                  onClick={() => {
-                    toggle('settings');
-                  }}
-                />
-              </Tooltip>
+              <Toolbar size="small" aria-label="Navigation" className={styles.navToolbar}>
+                <Tooltip content="New prompt" relationship="label" withArrow>
+                  <Button
+                    appearance="subtle"
+                    icon={<AddRegular />}
+                    aria-label="New prompt"
+                    onClick={() => {
+                      abortActiveGeneration();
+                      useStreamStore.getState().reset();
+                      useAttachmentsStore.getState().clear();
+                      useHistoryStore.getState().setActiveRecord(null);
+                      useUiStore.getState().setDraft('');
+                      setView('chat');
+                    }}
+                  />
+                </Tooltip>
+                <Tooltip content="Past generations" relationship="label" withArrow>
+                  <ToggleButton
+                    appearance="subtle"
+                    icon={<HistoryRegular />}
+                    aria-label="History"
+                    checked={view === 'history'}
+                    onClick={() => {
+                      toggle('history');
+                    }}
+                  />
+                </Tooltip>
+                <Tooltip content="Knowledge base" relationship="label" withArrow>
+                  <ToggleButton
+                    appearance="subtle"
+                    icon={<LibraryRegular />}
+                    aria-label="Knowledge base"
+                    checked={view === 'knowledge-base'}
+                    onClick={() => {
+                      toggle('knowledge-base');
+                    }}
+                  />
+                </Tooltip>
+                <Tooltip content="Find literature" relationship="label" withArrow>
+                  <ToggleButton
+                    appearance="subtle"
+                    icon={<BookSearchRegular />}
+                    aria-label="Literature"
+                    checked={view === 'literature'}
+                    onClick={() => {
+                      toggle('literature');
+                    }}
+                  />
+                </Tooltip>
+                <Tooltip content="Settings" relationship="label" withArrow>
+                  <ToggleButton
+                    appearance="subtle"
+                    icon={<SettingsRegular />}
+                    aria-label="Settings"
+                    checked={view === 'settings'}
+                    onClick={() => {
+                      toggle('settings');
+                    }}
+                  />
+                </Tooltip>
+              </Toolbar>
             </div>
             {view === 'chat' ? (
               <div className={styles.pickers}>

@@ -32,7 +32,7 @@ import {
 } from '@fluentui/react-components';
 import { DeleteRegular } from '@fluentui/react-icons';
 import { useAppToasts } from '../../../components/toaster';
-import type { PromptContextVar } from '../../../types/domain';
+import type { PromptContextVar, PromptTemplate } from '../../../types/domain';
 import { CATEGORY_LABELS, CATEGORY_ORDER } from '../builtins';
 import { usePromptsStore, type CustomPromptInput } from '../prompts.store';
 import { KNOWN_VARS, applyTemplate, referencedVars, unknownPlaceholders } from '../template';
@@ -103,12 +103,15 @@ export interface PromptEditorDialogProps {
   open: boolean;
   /** Custom prompt id to edit, or null to create. */
   promptId: string | null;
+  /** Built-in (or existing) template to pre-populate when creating a copy (`promptId === null`). */
+  seed?: PromptTemplate | null;
   onDismiss: () => void;
 }
 
 export function PromptEditorDialog({
   open,
   promptId,
+  seed = null,
   onDismiss,
 }: PromptEditorDialogProps): ReactElement {
   const styles = useStyles();
@@ -119,32 +122,47 @@ export function PromptEditorDialog({
   const deleteCustomPrompt = usePromptsStore((state) => state.deleteCustomPrompt);
   const setSelectedPrompt = usePromptsStore((state) => state.setSelectedPrompt);
 
-  const { control, handleSubmit, register, reset, watch, formState } = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
-    defaultValues: EMPTY,
-    mode: 'onChange',
-  });
+  const { control, handleSubmit, reset, setValue, trigger, watch, formState } = useForm<FormValues>(
+    {
+      resolver: zodResolver(formSchema),
+      defaultValues: EMPTY,
+      mode: 'onChange',
+    },
+  );
 
-  // (Re)load whenever the dialog opens: the target's fields, or a blank form.
+  // (Re)load whenever the dialog opens: the target's fields, a seeded copy, or a blank form.
   useEffect(() => {
     if (!open) return;
-    const target = customPrompts.find((prompt) => prompt.id === promptId);
-    reset(
-      target === undefined
-        ? EMPTY
-        : {
-            name: target.name,
-            category: target.category,
-            description: target.description,
-            system: target.system,
-            user: target.user,
-            requires: [...target.requires],
-            temperature: target.defaults?.temperature ?? null,
-          },
-    );
+    const target =
+      promptId === null ? undefined : customPrompts.find((prompt) => prompt.id === promptId);
+    if (target !== undefined) {
+      reset({
+        name: target.name,
+        category: target.category,
+        description: target.description,
+        system: target.system,
+        user: target.user,
+        requires: [...target.requires],
+        temperature: target.defaults?.temperature ?? null,
+      });
+      void trigger();
+    } else if (promptId === null && seed != null) {
+      reset({
+        name: `${seed.name} (Custom)`,
+        category: seed.category,
+        description: seed.description,
+        system: seed.system,
+        user: seed.user,
+        requires: [...seed.requires],
+        temperature: seed.defaults?.temperature ?? null,
+      });
+      void trigger();
+    } else {
+      reset(EMPTY);
+    }
     // customPrompts is intentionally omitted: mid-edit store changes must not clobber typing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, promptId, reset]);
+  }, [open, promptId, seed, reset, trigger]);
 
   const systemText = watch('system');
   const userText = watch('user');
@@ -199,10 +217,22 @@ export function PromptEditorDialog({
                 required
                 validationMessage={formState.errors.name?.message ?? null}
               >
-                <Input {...register('name')} />
+                <Input
+                  value={watch('name')}
+                  onChange={(_, data) => {
+                    setValue('name', data.value, { shouldValidate: true });
+                  }}
+                />
               </Field>
               <Field label="Category">
-                <Select {...register('category')}>
+                <Select
+                  value={watch('category')}
+                  onChange={(_, data) => {
+                    setValue('category', data.value as FormValues['category'], {
+                      shouldValidate: true,
+                    });
+                  }}
+                >
                   {CATEGORY_ORDER.map((category) => (
                     <option key={category} value={category}>
                       {CATEGORY_LABELS[category]}
@@ -211,13 +241,25 @@ export function PromptEditorDialog({
                 </Select>
               </Field>
               <Field label="Description">
-                <Input {...register('description')} />
+                <Input
+                  value={watch('description')}
+                  onChange={(_, data) => {
+                    setValue('description', data.value, { shouldValidate: true });
+                  }}
+                />
               </Field>
               <Field
                 label="System prompt"
                 validationMessage={formState.errors.system?.message ?? null}
               >
-                <Textarea rows={3} resize="vertical" {...register('system')} />
+                <Textarea
+                  rows={3}
+                  resize="vertical"
+                  value={systemText}
+                  onChange={(_, data) => {
+                    setValue('system', data.value, { shouldValidate: true });
+                  }}
+                />
               </Field>
               <Field
                 label="User template"
@@ -225,7 +267,14 @@ export function PromptEditorDialog({
                 validationMessage={formState.errors.user?.message ?? null}
                 hint={`Placeholders: ${KNOWN_VARS.map((name) => `{{${name}}}`).join(' ')}`}
               >
-                <Textarea rows={3} resize="vertical" {...register('user')} />
+                <Textarea
+                  rows={3}
+                  resize="vertical"
+                  value={userText}
+                  onChange={(_, data) => {
+                    setValue('user', data.value, { shouldValidate: true });
+                  }}
+                />
               </Field>
               <div>
                 <Label>Requires before running</Label>

@@ -1,6 +1,8 @@
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { PromptTemplate } from '../../../types/domain';
+import { BUILTIN_PROMPTS } from '../builtins';
 import { usePromptsStore } from '../prompts.store';
 import { PromptEditorDialog } from './PromptEditorDialog';
 
@@ -11,10 +13,14 @@ beforeEach(() => {
   usePromptsStore.setState(initial, true);
 });
 
-const renderDialog = (promptId: string | null, onDismiss = vi.fn()): ReturnType<typeof vi.fn> => {
+const renderDialog = (
+  promptId: string | null,
+  onDismiss = vi.fn(),
+  seed: PromptTemplate | null = null,
+): ReturnType<typeof vi.fn> => {
   render(
     <FluentProvider theme={webLightTheme}>
-      <PromptEditorDialog open promptId={promptId} onDismiss={onDismiss} />
+      <PromptEditorDialog open promptId={promptId} seed={seed} onDismiss={onDismiss} />
     </FluentProvider>,
   );
   return onDismiss;
@@ -88,6 +94,36 @@ describe('PromptEditorDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Delete' }));
     expect(usePromptsStore.getState().customPrompts).toHaveLength(0);
     expect(usePromptsStore.getState().selectedPromptId).toBeNull();
+    expect(onDismiss).toHaveBeenCalled();
+  });
+
+  it('pre-populates fields from a built-in seed when creating a customized copy', async () => {
+    const user = userEvent.setup();
+    const seed = BUILTIN_PROMPTS.find((p) => p.id === 'builtin:nih-specific-aims');
+    expect(seed).toBeDefined();
+    if (seed === undefined) return;
+
+    const onDismiss = renderDialog(null, vi.fn(), seed);
+
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(`${seed.name} (Custom)`);
+    expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue(seed.description);
+    expect(screen.getByRole('textbox', { name: 'System prompt' })).toHaveValue(seed.system);
+    expect(screen.getByRole('textbox', { name: 'User template' })).toHaveValue(seed.user);
+
+    const create = screen.getByRole('button', { name: 'Create' });
+    await waitFor(() => {
+      expect(create).toBeEnabled();
+    });
+    await user.click(create);
+
+    const state = usePromptsStore.getState();
+    expect(state.customPrompts).toHaveLength(1);
+    const created = state.customPrompts[0];
+    expect(created?.name).toBe(`${seed.name} (Custom)`);
+    expect(created?.category).toBe(seed.category);
+    expect(created?.requires).toEqual(seed.requires);
+    expect(created?.builtIn).toBe(false);
+    expect(state.selectedPromptId).toBe(created?.id);
     expect(onDismiss).toHaveBeenCalled();
   });
 });

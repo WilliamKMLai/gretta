@@ -3,7 +3,7 @@
  * per-document binding controls. Scroll ownership matches the other views.
  */
 import type { ReactElement } from 'react';
-import { makeStyles, tokens } from '@fluentui/react-components';
+import { makeStyles } from '@fluentui/react-components';
 import { KnowledgeBasePanel } from '../../features/knowledgebase';
 
 const useStyles = makeStyles({
@@ -11,7 +11,6 @@ const useStyles = makeStyles({
     height: '100%',
     minHeight: 0,
     overflowY: 'auto',
-    padding: tokens.spacingHorizontalM,
   },
 });
 

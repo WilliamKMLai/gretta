@@ -277,4 +277,16 @@ describe('SettingsPanel', () => {
     await openGeneration(user);
     expect(screen.getByRole('textbox', { name: /Seed/ })).toHaveValue('');
   });
+
+  it('renders semantic h3 section headings for screen-reader navigation', () => {
+    renderPanel();
+    expect(screen.getByRole('heading', { level: 3, name: 'Generation' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 3, name: 'Response handling' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'Appearance' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 3, name: 'Keyboard shortcuts' }),
+    ).toBeInTheDocument();
+  });
 });

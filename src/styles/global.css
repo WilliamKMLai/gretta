@@ -2,6 +2,12 @@
    (makeStyles) inside React; this file only pins the frame. The pane never
    page-scrolls: the app shell's <main> is the single scroll region (see the
    scroll contract in app/App.tsx). */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 html,
 body,
 #root {

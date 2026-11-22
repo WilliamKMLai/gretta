@@ -15,6 +15,7 @@ const useStyles = makeStyles({
     height: '100%',
   },
   icon: { fontSize: '28px', lineHeight: 1 },
+  title: { margin: 0 },
 });
 
 export interface EmptyStateProps {
@@ -27,13 +28,15 @@ export interface EmptyStateProps {
 export function EmptyState({ icon, title, body, action }: EmptyStateProps): ReactElement {
   const styles = useStyles();
   return (
-    <div className={styles.root} role="status">
+    <div className={styles.root}>
       {icon === undefined ? null : (
         <span aria-hidden="true" className={styles.icon}>
           {icon}
         </span>
       )}
-      <Subtitle2>{title}</Subtitle2>
+      <Subtitle2 as="h2" className={styles.title}>
+        {title}
+      </Subtitle2>
       {body === undefined ? null : <Body1>{body}</Body1>}
       {action}
     </div>

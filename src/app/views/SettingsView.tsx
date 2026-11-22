@@ -13,6 +13,7 @@ const useStyles = makeStyles({
     minHeight: 0,
   },
   host: { color: tokens.colorNeutralForeground3 },
+  heading: { margin: 0 },
   scroll: { flexGrow: 1, minHeight: 0, overflowY: 'auto' },
 });
 
@@ -31,7 +32,9 @@ export function SettingsView({ hostInfo }: SettingsViewProps): ReactElement {
   const styles = useStyles();
   return (
     <div className={styles.root}>
-      <Subtitle2>Settings</Subtitle2>
+      <Subtitle2 as="h2" tabIndex={-1} className={styles.heading}>
+        Settings
+      </Subtitle2>
       <Caption1 className={styles.host}>
         {hostInfo.available
           ? `Running in Word · ${PLATFORM_LABELS[hostInfo.platform]}`

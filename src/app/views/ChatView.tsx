@@ -5,10 +5,10 @@
  * useGeneration (§11.1) — the hook owns the AbortController; the store's
  * `cancel` is only its terminal-state bookkeeping, never called from here.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
-  Button,
+  Caption1,
   MessageBar,
   MessageBarBody,
   Textarea,
@@ -16,7 +16,6 @@ import {
   mergeClasses,
   tokens,
 } from '@fluentui/react-components';
-import { AddRegular } from '@fluentui/react-icons';
 import { useAppToasts } from '../../components/toaster';
 import {
   AttachmentStrip,
@@ -25,7 +24,6 @@ import {
   GenerationControls,
   ImageAttachButton,
   ResponseView,
-  abortActiveGeneration,
   useAttachmentsStore,
   useGeneration,
   useImageAttach,
@@ -34,7 +32,7 @@ import {
 } from '../../features/ai';
 import { useHistoryStore } from '../../features/history';
 import { ContextSourcePicker, ResultActionsBar, useDocumentActions } from '../../features/document';
-import { useSelectedPrompt } from '../../features/prompts';
+import { neededVars, useSelectedPrompt } from '../../features/prompts';
 import { useSettingsStore } from '../../features/settings';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
 import type { HostInfo } from '../../services/office';
@@ -77,6 +75,7 @@ const useStyles = makeStyles({
     borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
   },
   inputArea: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
+  promptDescription: { color: tokens.colorNeutralForeground3 },
   chipRow: { display: 'flex', alignItems: 'center', flexWrap: 'wrap' },
   /** Drop feedback: the prompt box itself is the target, so it says so. */
   dropTarget: {
@@ -84,7 +83,6 @@ const useStyles = makeStyles({
     outlineOffset: '2px',
     borderRadius: tokens.borderRadiusMedium,
   },
-  clearRow: { display: 'flex', justifyContent: 'flex-end' },
   response: { flexGrow: 1, minHeight: 0 },
 });
 
@@ -125,14 +123,9 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
       ? streamText === activeRecord.response && streamText !== ''
       : false;
 
-  /** Clears the pane back to a blank prompt without touching saved history. */
-  const startNewPrompt = (): void => {
-    abortActiveGeneration();
-    useStreamStore.getState().reset();
-    useAttachmentsStore.getState().clear();
-    useHistoryStore.getState().setActiveRecord(null);
-    setDraft('');
-  };
+  const descId = useId();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lastSubmittedDraft = useRef<string | null>(null);
 
   const actions = useDocumentActions();
   const { attachFromTransfer, attachSelectionFigures } = useImageAttach();
@@ -209,10 +202,16 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
     }
     if (loadedRecordId.current === activeRecordId) return;
     loadedRecordId.current = activeRecordId;
-    if (activeRecord !== null) setDraft(activeRecord.prompt);
+    if (activeRecord !== null) {
+      setDraft(activeRecord.prompt);
+      lastSubmittedDraft.current = activeRecord.prompt;
+    }
   }, [activeRecordId, activeRecord, setDraft]);
 
+  const usesInput =
+    selectedPrompt === null || neededVars(selectedPrompt, contextSource).has('input');
   const needsInput = selectedPrompt === null || selectedPrompt.requires.includes('input');
+  const promptDescription = selectedPrompt?.description.trim() ?? '';
   const active = generation.isActive;
   const generateDisabledReason =
     model === null
@@ -242,6 +241,7 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
       if (generateDisabledReason !== undefined) toasts.info(generateDisabledReason);
       return;
     }
+    lastSubmittedDraft.current = draft;
     await stageSelectionFigures();
     await generation.generate({
       template: selectedPrompt,
@@ -259,10 +259,17 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
    */
   const handleRefine = async (): Promise<void> => {
     if (active || model === null || streamText === '') return;
-    if (draft.trim() === '') {
-      toasts.info('Say how to change it — for example “make it shorter”.');
+    if (draft.trim() === '' || draft === lastSubmittedDraft.current) {
+      if (draft !== '') {
+        setDraft('');
+      }
+      lastSubmittedDraft.current = null;
+      textareaRef.current?.focus();
+      textareaRef.current?.select();
+      toasts.info('Type how to change the result, then press Refine');
       return;
     }
+    lastSubmittedDraft.current = draft;
     await stageSelectionFigures();
     await generation.generate({
       template: selectedPrompt,
@@ -318,10 +325,23 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
         </MessageBar>
       ) : null}
       <div className={styles.inputArea}>
+        {promptDescription !== '' ? (
+          <Caption1 id={descId} className={styles.promptDescription}>
+            {promptDescription}
+          </Caption1>
+        ) : null}
         <Textarea
+          ref={(node: HTMLTextAreaElement | null) => {
+            textareaRef.current = node;
+          }}
           className={dragging ? styles.dropTarget : undefined}
           aria-label="Prompt"
-          placeholder="Ask anything, or pick a prompt template…"
+          aria-describedby={promptDescription !== '' ? descId : undefined}
+          placeholder={
+            usesInput
+              ? 'Ask anything, or pick a prompt template…'
+              : 'Runs directly on your selection/paragraph — or type how to refine an existing result…'
+          }
           value={draft}
           rows={compact ? 2 : 3}
           resize="vertical"
@@ -376,13 +396,6 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
           generateDisabledReason={generateDisabledReason}
         />
       </div>
-      {!viewingPast && (streamText !== '' || draft !== '') && !active ? (
-        <div className={styles.clearRow}>
-          <Button size="small" appearance="subtle" icon={<AddRegular />} onClick={startNewPrompt}>
-            New prompt
-          </Button>
-        </div>
-      ) : null}
       <div className={mergeClasses(styles.response, compact && styles.responseCompact)}>
         <ResponseView onRetry={generation.retry} compact={compact} />
       </div>
