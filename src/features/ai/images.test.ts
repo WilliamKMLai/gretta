@@ -1,14 +1,20 @@
 /**
- * Image preparation (ADR-034).
- *
- * `prepareImage` itself needs canvas and `createImageBitmap`, neither of which
- * jsdom provides, so it is verified live in Word. The two pure decisions it
- * delegates to — how far to scale down, and how to strip a data-URI prefix —
- * are the parts that would silently send the wrong bytes, so they are tested
- * here.
+ * Image preparation & WebKit decode fallback (ADR-034, ADR-035 second amendment).
  */
-import { describe, expect, it } from 'vitest';
-import { MAX_IMAGE_EDGE_PX, scaleToFit, stripDataUrlPrefix } from './images';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  MAX_IMAGE_EDGE_PX,
+  MAX_SOURCE_BYTES,
+  base64ToBlob,
+  prepareImage,
+  scaleToFit,
+  stripDataUrlPrefix,
+} from './images';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('scaleToFit', () => {
   it('leaves an image that already fits completely alone', () => {
@@ -44,7 +50,7 @@ describe('scaleToFit', () => {
   });
 });
 
-describe('stripDataUrlPrefix', () => {
+describe('stripDataUrlPrefix & base64ToBlob', () => {
   it('removes a data-URI prefix, because Ollama wants raw base64', () => {
     expect(stripDataUrlPrefix('data:image/png;base64,AAAB')).toBe('AAAB');
   });
@@ -55,5 +61,119 @@ describe('stripDataUrlPrefix', () => {
 
   it('does not cut at a comma in a payload that is not a data URI', () => {
     expect(stripDataUrlPrefix('AA,AB')).toBe('AA,AB');
+  });
+
+  it('converts valid base64 into a typed Blob and returns null on malformed base64', () => {
+    const blob = base64ToBlob('AAEC', 'image/tiff');
+    expect(blob).not.toBeNull();
+    expect(blob?.type).toBe('image/tiff');
+    expect(blob?.size).toBe(3);
+    expect(base64ToBlob('%%%not-base64%%%', 'image/png')).toBeNull();
+  });
+});
+
+describe('prepareImage', () => {
+  function mockCanvasEncoding(dataUrl = 'data:image/png;base64,iVBORw0KGgo=') {
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage,
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(dataUrl);
+    return { drawImage };
+  }
+
+  it('rejects oversized blobs and non-image MIME types up front', async () => {
+    const huge = { size: MAX_SOURCE_BYTES + 1, type: 'image/png' } as Blob;
+    await expect(prepareImage(huge, 'giant.png')).resolves.toEqual({
+      ok: false,
+      reason: 'giant.png is too large to send (over 40 MB).',
+    });
+
+    const pdf = new Blob(['%PDF'], { type: 'application/pdf' });
+    await expect(prepareImage(pdf, 'paper.pdf')).resolves.toEqual({
+      ok: false,
+      reason: 'paper.pdf is not an image.',
+    });
+  });
+
+  it('decodes via createImageBitmap when supported and closes the bitmap', async () => {
+    const close = vi.fn();
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(() => Promise.resolve({ width: 2800, height: 1400, close })),
+    );
+    const { drawImage } = mockCanvasEncoding('data:image/png;base64,QUFBQg==');
+
+    const result = await prepareImage(new Blob(['png'], { type: 'image/png' }), 'plot.png');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.image.width).toBe(1400);
+    expect(result.image.height).toBe(700);
+    expect(result.image.dataBase64).toBe('QUFBQg==');
+    expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 1400, 700);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to HTMLImageElement + createObjectURL when createImageBitmap throws (SVG/TIFF) and revokes URL in finally', async () => {
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(() => Promise.reject(new DOMException('Unsupported format', 'InvalidStateError'))),
+    );
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-svg');
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const { drawImage } = mockCanvasEncoding('data:image/png;base64,U1ZHQklUTUFQ');
+
+    class FakeImage {
+      naturalWidth = 0;
+      naturalHeight = 0;
+      width = 0;
+      height = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => {
+          this.onload?.();
+        });
+      }
+    }
+    vi.stubGlobal('Image', FakeImage);
+
+    const svgBlob = new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], {
+      type: 'image/svg+xml',
+    });
+    const result = await prepareImage(svgBlob, 'vector.svg');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // Zero intrinsic SVG dimensions fall back to 800x800.
+    expect(result.image.width).toBe(800);
+    expect(result.image.height).toBe(800);
+    expect(result.image.dataBase64).toBe('U1ZHQklUTUFQ');
+    expect(createObjectURL).toHaveBeenCalledWith(svgBlob);
+    expect(drawImage).toHaveBeenCalledWith(expect.any(FakeImage), 0, 0, 800, 800);
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-svg');
+  });
+
+  it('revokes the object URL in finally and returns ok: false when HTMLImageElement also fails', async () => {
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(() => Promise.reject(new Error('nope'))),
+    );
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:broken-tiff');
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+
+    class BrokenImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => {
+          this.onerror?.();
+        });
+      }
+    }
+    vi.stubGlobal('Image', BrokenImage);
+
+    const result = await prepareImage(new Blob(['corrupt'], { type: 'image/tiff' }), 'panel.tiff');
+    expect(result).toEqual({ ok: false, reason: 'panel.tiff could not be read as an image.' });
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:broken-tiff');
   });
 });

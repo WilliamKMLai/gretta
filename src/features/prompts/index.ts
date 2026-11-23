@@ -13,4 +13,5 @@ export {
   requirementError,
   unknownPlaceholders,
   type PromptVars,
+  type RequiredContextOptions,
 } from './template';

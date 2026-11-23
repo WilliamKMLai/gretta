@@ -27,8 +27,10 @@ import {
   useAttachmentsStore,
   useGeneration,
   useImageAttach,
+  useSelectionFigures,
   useStreamStore,
   useVisionModel,
+  type SelectionFigureOutcome,
 } from '../../features/ai';
 import { useHistoryStore } from '../../features/history';
 import { ContextSourcePicker, ResultActionsBar, useDocumentActions } from '../../features/document';
@@ -41,6 +43,8 @@ import type { ContextSource, PromptContextVar } from '../../types/domain';
 import { usePaneLayout } from '../../hooks/usePaneLayout';
 import { markdownToPlainText } from '../../utils/markdown';
 import { formatRelativeTime } from '../../utils/time';
+import { stripWordControlChars } from '../../utils/wordText';
+import { getServices } from '../services';
 import { useUiStore } from '../ui.store';
 
 const ALL_SOURCES: readonly ContextSource[] = ['none', 'selection', 'paragraph', 'document'];
@@ -215,6 +219,14 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
   const needsInput = selectedPrompt === null || selectedPrompt.requires.includes('input');
   const promptDescription = selectedPrompt?.description.trim() ?? '';
   const active = generation.isActive;
+  useSelectionFigures(contextSource === 'selection' && !active);
+
+  useEffect(() => {
+    if (contextSource !== 'selection') {
+      useAttachmentsStore.getState().clearSelectionImages();
+    }
+  }, [contextSource]);
+
   const generateDisabledReason =
     model === null
       ? 'Pick a model first'
@@ -222,19 +234,45 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
         ? 'Write a prompt first'
         : undefined;
 
+  const isDocumentSelectionTextEmpty = async (): Promise<boolean> => {
+    try {
+      const selection = await getServices().office.getSelection();
+      return stripWordControlChars(selection.text).trim() === '';
+    } catch {
+      return true;
+    }
+  };
+
   /**
    * "Selection" means the whole selection, figures included (ADR-035
-   * amendment).
+   * amendments).
    *
    * Picking that chip is the user saying what they are pointing at; requiring
    * a second, separate click to include a figure inside it made the tool
    * pedantic about a distinction only it could see. Runs only for this chip —
    * paragraph and whole-document contexts would drag in figures nobody asked
    * about, and "none" means none.
+   *
+   * Returns `false` when the selection held only a figure that cannot be sent
+   * (either an undecodable EMF/WMF metafile already explained by toast, or a
+   * figure-only selection on a text-only model whose `vision.reason` we toast
+   * instead of falling through to a misleading "Select some text" error).
    */
-  const stageSelectionFigures = async (): Promise<void> => {
-    if (contextSource !== 'selection') return;
-    await attachSelectionFigures();
+  const prepareSelectionRun = async (): Promise<boolean> => {
+    if (contextSource !== 'selection') return true;
+    const outcome: SelectionFigureOutcome = await attachSelectionFigures();
+    if (outcome === 'undecodable' && useAttachmentsStore.getState().images.length === 0) {
+      return false;
+    }
+    if (
+      vision.reason !== null &&
+      useAttachmentsStore.getState().images.length > 0 &&
+      (await isDocumentSelectionTextEmpty())
+    ) {
+      toasts.info(vision.reason);
+      return false;
+    }
+    return true;
   };
 
   const handleGenerate = async (): Promise<void> => {
@@ -243,8 +281,8 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
       if (generateDisabledReason !== undefined) toasts.info(generateDisabledReason);
       return;
     }
+    if (!(await prepareSelectionRun())) return;
     lastSubmittedDraft.current = draft;
-    await stageSelectionFigures();
     await generation.generate({
       template: selectedPrompt,
       draft,
@@ -271,8 +309,8 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
       toasts.info('Type how to change the result, then press Refine');
       return;
     }
+    if (!(await prepareSelectionRun())) return;
     lastSubmittedDraft.current = draft;
-    await stageSelectionFigures();
     await generation.generate({
       template: selectedPrompt,
       draft,

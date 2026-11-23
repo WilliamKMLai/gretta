@@ -388,10 +388,62 @@ describe('useGeneration — requirements (§11.1: checked before the machine sta
       await result.current.generate(baseInput());
     });
 
-    expect(toastSpies.error).toHaveBeenCalledWith(expect.stringContaining('Select some text'));
+    expect(toastSpies.error).toHaveBeenCalledWith(
+      'Select some text or a figure first — this prompt uses the selection.',
+    );
     expect(useStreamStore.getState().status).toBe('idle');
     expect(calls).toHaveLength(0);
     expect(useHistoryStore.getState().records).toHaveLength(0);
+  });
+
+  it('allows figure-only selections (empty or U+0001 text) when images are attached for both templates and free prompts', async () => {
+    const { client, calls } = makeClient(scripted([token('Panel A shows...'), done()]));
+    const { office } = makeOffice({
+      getSelection: vi.fn(() => Promise.resolve({ text: '\u0001', isEmpty: false })),
+    });
+    setServices({ ollama: client, office, clipboard: makeClipboard().clipboard });
+
+    const { result } = renderHook(() => useGeneration());
+    await act(async () => {
+      await result.current.generate(
+        baseInput({
+          images: ['RklHX0JBU0U2NA=='],
+          visionModel: 'qwen2.5vl:7b',
+          model: 'qwen2.5vl:7b',
+        }),
+      );
+    });
+
+    expect(toastSpies.error).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.messages[1]).toEqual({
+      role: 'user',
+      content: 'Improve: ',
+      images: ['RklHX0JBU0U2NA=='],
+    });
+
+    await act(async () => {
+      await result.current.generate(
+        baseInput({
+          template: null,
+          draft: 'Critique this figure',
+          contextSource: 'selection',
+          images: ['RklHX0JBU0U2NA=='],
+          visionModel: 'qwen2.5vl:7b',
+          model: 'qwen2.5vl:7b',
+        }),
+      );
+    });
+
+    expect(toastSpies.error).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.messages).toEqual([
+      {
+        role: 'user',
+        content: 'Critique this figure',
+        images: ['RklHX0JBU0U2NA=='],
+      },
+    ]);
   });
 
   it('an office read failure is wrapped and toasted, machine untouched', async () => {

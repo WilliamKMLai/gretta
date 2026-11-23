@@ -2810,6 +2810,42 @@ dedupe each attempt stacked another copy of the same figure. Deduping on the pay
 than tracking origin also fixes pasting the same image twice, and needs no notion of where an
 attachment came from.
 
+### ADR-035 second amendment — Figure-only selections, bounded OOXML fallback, live registration, and macOS formats
+
+**Status:** Accepted (2026-11-23)
+
+Real-world testing in Word for Mac exposed four compounding gaps where clicking directly on a
+figure with `Context: Selection` still appeared not to register:
+
+1. _Figure-only selections satisfy `selection`._ Selecting an image without surrounding prose
+   yields `""` or Word's `U+0001` inline-graphic anchor code (`U+0007` cell marks and
+   `U+0013`–`U+0015` field codes behave similarly). Inline control codes are stripped while
+   preserving `\t`/`\n`/`\r`, `assertRequiredContext` treats `selection` as met whenever
+   `hasImages` is true, and figure-only runs against a text-only model surface `vision.reason`
+   directly instead of falling through to a misleading "Select some text" error.
+2. _Bounded OOXML fallback (`<= 4,000` chars) and resilient object reads._ Clicking a floating
+   or text-wrapped `<wp:anchor>` figure leaves `Range.inlinePictures` empty and can reject
+   `Word.run` on a non-text shape selection. `getSelection()` falls back to
+   `getSelectedDataAsync(Text)` (or an empty selection), `getSelectedImages()` cross-checks
+   `getSelectedInlinePictures()`, and the automatic `Selection` path falls back to OOXML when
+   inline pictures are empty and `selection.text.length <= 4,000` — catching wrapped figures
+   and surfacing the EMF/WMF paste workaround on figure-only chart selections without paying
+   OOXML bridge overhead on multi-page prose selections.
+3. _Live `DocumentSelectionChanged` staging._ Watching `Office.EventType.DocumentSelectionChanged`
+   (debounced 200ms while `Context: Selection` is active) stages selected figures into
+   `AttachmentStrip` immediately so the pane confirms what Word selected before `Generate` is
+   pressed. Tagging attachments with `source: 'user' | 'selection'` lets plain-text selection
+   changes and context-chip switches replace or clear auto-staged figures without touching
+   uploads, pastes, or `DocumentFigureButton` pins, while remembering manual `×` dismissals
+   until the selection moves.
+4. _macOS TIFF/SVG media parts and WebKit decode fallback._ Word for Mac commonly stores pasted
+   Preview/Keynote/GraphPad figures as `image/tiff` (`image/tif`, `image/x-tiff`) and vector
+   figures as `image/svg+xml`. `imagesFromOoxml` accepts TIFF parts and includes `image/svg+xml`
+   only when the package carries no raster twin (preventing duplicate attachments when Office
+   365 emits both `image1.png` and `image2.svg`), and `prepareImage` falls back to `new Image()`
+   - `URL.createObjectURL` (revoked in `finally`) onto `<canvas>` when Safari/WKWebView rejects
+     `createImageBitmap`.
+
 ---
 
 ## ADR-036 — Figures are found by their captions, described on demand

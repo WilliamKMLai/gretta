@@ -130,7 +130,10 @@ function buildMessages(
   }
   const parts = [input.draft.trim()];
   if (input.contextSource !== 'none') {
-    parts.push(`--- ${input.contextSource} ---`, (vars[input.contextSource] ?? '').trim());
+    const contextText = (vars[input.contextSource] ?? '').trim();
+    if (contextText !== '' || (input.images?.length ?? 0) === 0) {
+      parts.push(`--- ${input.contextSource} ---`, contextText);
+    }
   }
   if (excerpts !== '') parts.push(excerpts);
   if (prior !== '') parts.push('--- previous result ---', prior);

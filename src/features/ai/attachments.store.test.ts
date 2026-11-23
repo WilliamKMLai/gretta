@@ -64,4 +64,49 @@ describe('useAttachmentsStore', () => {
     useAttachmentsStore.getState().clear();
     expect(useAttachmentsStore.getState().images).toEqual([]);
   });
+
+  it('replaces selection-sourced images while preserving user-sourced attachments', () => {
+    useAttachmentsStore.getState().add([image('upload-1', 'USER_BYTES')]);
+    useAttachmentsStore.getState().setSelectionImages([image('sel-1', 'FIG_1')]);
+    expect(useAttachmentsStore.getState().images.map((i) => [i.id, i.source])).toEqual([
+      ['upload-1', 'user'],
+      ['sel-1', 'selection'],
+    ]);
+
+    useAttachmentsStore.getState().setSelectionImages([image('sel-2', 'FIG_2')]);
+    expect(useAttachmentsStore.getState().images.map((i) => [i.id, i.source])).toEqual([
+      ['upload-1', 'user'],
+      ['sel-2', 'selection'],
+    ]);
+
+    useAttachmentsStore.getState().clearSelectionImages();
+    expect(useAttachmentsStore.getState().images.map((i) => i.id)).toEqual(['upload-1']);
+  });
+
+  it('respects manual × dismiss on a selection figure until the selection changes', () => {
+    useAttachmentsStore.getState().setSelectionImages([image('sel-1', 'FIG_1')]);
+    expect(useAttachmentsStore.getState().images).toHaveLength(1);
+
+    useAttachmentsStore.getState().remove('sel-1');
+    expect(useAttachmentsStore.getState().images).toEqual([]);
+
+    // Re-scanning the same selection (e.g. on Generate) must NOT re-add it.
+    useAttachmentsStore.getState().setSelectionImages([image('sel-1-retry', 'FIG_1')]);
+    expect(useAttachmentsStore.getState().images).toEqual([]);
+
+    // Once the selection moves and resets dismissals, re-selecting stages it again.
+    useAttachmentsStore.getState().resetSelectionDismissals();
+    useAttachmentsStore.getState().setSelectionImages([image('sel-1-fresh', 'FIG_1')]);
+    expect(useAttachmentsStore.getState().images.map((i) => i.id)).toEqual(['sel-1-fresh']);
+  });
+
+  it('promotes a selection-staged figure to user source when explicitly pinned via add()', () => {
+    useAttachmentsStore.getState().setSelectionImages([image('sel-1', 'FIG_1')]);
+    useAttachmentsStore.getState().add([image('pinned-1', 'FIG_1')]);
+    expect(useAttachmentsStore.getState().images[0]?.source).toBe('user');
+
+    // Moving to plain text clears selection images but keeps the pinned figure.
+    useAttachmentsStore.getState().setSelectionImages([]);
+    expect(useAttachmentsStore.getState().images.map((i) => i.dataBase64)).toEqual(['FIG_1']);
+  });
 });

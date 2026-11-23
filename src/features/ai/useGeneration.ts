@@ -32,6 +32,7 @@ import { getServices } from '../../app/services';
 import type { GenerationOutcome, GenerationStats, PromptContextVar } from '../../types/domain';
 import { OfficeError, StreamError, toAppError } from '../../types/errors';
 import { markdownToPlainText } from '../../utils/markdown';
+import { stripWordControlChars } from '../../utils/wordText';
 import { toContextExcerpt, useHistoryStore } from '../history';
 import {
   applyTemplate,
@@ -64,7 +65,9 @@ async function captureVars(needed: Set<PromptContextVar>, draft: string): Promis
   const office = getServices().office;
   const vars: PromptVars = {};
   if (needed.has('input')) vars.input = draft;
-  if (needed.has('selection')) vars.selection = (await office.getSelection()).text;
+  if (needed.has('selection')) {
+    vars.selection = stripWordControlChars((await office.getSelection()).text);
+  }
   if (needed.has('paragraph')) vars.paragraph = await office.getParagraph();
   if (needed.has('document')) vars.document = await office.getDocument();
   return vars;
@@ -104,22 +107,6 @@ export function useGeneration(): UseGenerationResult {
         return;
       }
 
-      // §11.1: capture context BEFORE the machine starts; unmet requirements stop here.
-      let vars: PromptVars;
-      try {
-        vars = await captureVars(neededVars(input.template, input.contextSource), input.draft);
-        assertRequiredContext(requiredVars(input.template, input.contextSource), vars);
-      } catch (cause) {
-        const error = toAppError(
-          cause,
-          (c) => new OfficeError('office-failed', 'Could not read the document.', { cause: c }),
-        );
-        toasts.error(error.message);
-        return;
-      }
-
-      const settings = useSettingsStore.getState();
-
       /*
        * Images ride in on the input, already resolved (ADR-034).
        *
@@ -131,6 +118,24 @@ export function useGeneration(): UseGenerationResult {
        * history, calibration, and the budget all follow from that one fact.
        */
       const attachedImages = input.images?.length ?? 0;
+
+      // §11.1: capture context BEFORE the machine starts; unmet requirements stop here.
+      let vars: PromptVars;
+      try {
+        vars = await captureVars(neededVars(input.template, input.contextSource), input.draft);
+        assertRequiredContext(requiredVars(input.template, input.contextSource), vars, {
+          hasImages: attachedImages > 0,
+        });
+      } catch (cause) {
+        const error = toAppError(
+          cause,
+          (c) => new OfficeError('office-failed', 'Could not read the document.', { cause: c }),
+        );
+        toasts.error(error.message);
+        return;
+      }
+
+      const settings = useSettingsStore.getState();
 
       // §16 pipeline: gather optional extra context (RAG) before building the
       // request. Shares the run's AbortController so Stop or "New prompt"

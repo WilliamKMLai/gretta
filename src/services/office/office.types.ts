@@ -70,6 +70,13 @@ export interface OfficeService {
   getSelection(): Promise<SelectionInfo>;
 
   /**
+   * Subscribes to selection changes in the active document
+   * (`Office.EventType.DocumentSelectionChanged`). Returns an unsubscribe
+   * callback; no-ops cleanly outside Word.
+   */
+  onSelectionChanged(listener: () => void): () => void;
+
+  /**
    * Images inside the current selection, read as OOXML (ADR-035).
    *
    * The only non-text read in this contract. ADR-007's "never `insertHtml`"

@@ -174,3 +174,134 @@ test('selects mock document text, streams NDJSON response, and replaces selectio
     /Tightened manuscript sentence\., then use the actions above to read or replace it\./,
   );
 });
+
+test('registers figure-only selection live in AttachmentStrip and streams vision response', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 720 });
+
+  await page.route('https://appsforoffice.microsoft.com/**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
+  });
+
+  const chatRequests: { model?: string; messages?: { content: string; images?: string[] }[] }[] =
+    [];
+  await page.route('http://127.0.0.1:11434/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      return;
+    }
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/version') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({ version: '0.6.0' }),
+      });
+      return;
+    }
+    if (url.pathname === '/api/tags') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          models: [
+            {
+              name: 'qwen2.5vl:7b',
+              size: 5_200_000_000,
+              modified_at: '2026-07-01T00:00:00Z',
+              details: { parameter_size: '7B', quantization_level: 'Q4_K_M' },
+            },
+          ],
+        }),
+      });
+      return;
+    }
+    if (url.pathname === '/api/show') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          details: { family: 'qwen2vl', parameter_size: '7B', format: 'gguf' },
+          capabilities: ['completion', 'vision'],
+        }),
+      });
+      return;
+    }
+    if (url.pathname === '/api/chat') {
+      chatRequests.push(
+        JSON.parse(route.request().postData() ?? '{}') as {
+          model?: string;
+          messages?: { content: string; images?: string[] }[];
+        },
+      );
+      const ndjson = [
+        JSON.stringify({ message: { content: 'Figure 1 shows ' }, done: false }),
+        JSON.stringify({
+          message: { content: 'a dose-dependent increase.' },
+          done: true,
+          total_duration: 95_000_000,
+          eval_count: 8,
+          prompt_eval_count: 1620,
+          eval_duration: 80_000_000,
+        }),
+      ].join('\n');
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/x-ndjson',
+        body: `${ndjson}\n`,
+      });
+      return;
+    }
+    await route.fulfill({ status: 404, headers: CORS_HEADERS, body: '' });
+  });
+
+  await page.goto('/taskpane.html');
+
+  const modelCombo = page.getByRole('combobox', { name: 'Model' });
+  await expect(modelCombo).toBeEnabled();
+  await modelCombo.click();
+  await page.getByRole('option', { name: /qwen2\.5vl:7b/ }).click();
+
+  // Enable Context: Selection first, then click the figure-only preset in DevDocumentWorkbench.
+  await page.getByRole('button', { name: /^Context:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Selection' }).click();
+
+  await page.getByRole('button', { name: 'Seed PNG figure' }).click();
+  await expect(page.getByText(/Cursor at offset \d+ \(collapsed\)/)).toBeVisible();
+
+  // Live selection registration stages Figure 1 into AttachmentStrip BEFORE Generate is clicked.
+  await expect(page.getByRole('img', { name: 'Figure 1' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove Figure 1' })).toBeVisible();
+
+  // Selecting plain text clears the selection-sourced figure; re-selecting the figure stages it back.
+  const docTextarea = page.getByRole('textbox', { name: 'Mock document' });
+  await docTextarea.evaluate(
+    (el: {
+      value: string;
+      focus: () => void;
+      setSelectionRange: (start: number, end: number) => void;
+      dispatchEvent: (event: Event) => boolean;
+    }) => {
+      el.focus();
+      el.setSelectionRange(0, 6);
+      el.dispatchEvent(new Event('select', { bubbles: true }));
+    },
+  );
+  await expect(page.getByRole('img', { name: 'Figure 1' })).toBeHidden();
+
+  await page.getByRole('button', { name: 'Seed PNG figure' }).click();
+  await expect(page.getByRole('img', { name: 'Figure 1' })).toBeVisible();
+
+  await page.getByRole('textbox', { name: 'Prompt' }).fill('Summarize what this figure shows.');
+  await page.getByRole('button', { name: 'Generate' }).click();
+
+  await expect(page.getByText('Figure 1 shows a dose-dependent increase.')).toBeVisible();
+  expect(chatRequests).toHaveLength(1);
+  expect(chatRequests[0]?.model).toBe('qwen2.5vl:7b');
+  expect(chatRequests[0]?.messages?.[0]?.images).toHaveLength(1);
+});
