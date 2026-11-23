@@ -345,19 +345,35 @@ test('does not crash or block typed prompts when selecting a figure with a non-v
               modified_at: '2026-07-01T00:00:00Z',
               details: { parameter_size: '8B', quantization_level: 'Q4_K_M' },
             },
+            {
+              name: 'qwen2.5vl:7b',
+              size: 5_200_000_000,
+              modified_at: '2026-07-01T00:00:00Z',
+              details: { parameter_size: '7B', quantization_level: 'Q4_K_M' },
+            },
           ],
         }),
       });
       return;
     }
     if (url.pathname === '/api/show') {
+      const showReq = JSON.parse(route.request().postData() ?? '{}') as {
+        name?: string;
+        model?: string;
+      };
+      const queriedModel = showReq.model ?? showReq.name ?? '';
+      const isVision = queriedModel === 'qwen2.5vl:7b';
       await route.fulfill({
         status: 200,
         headers: CORS_HEADERS,
         contentType: 'application/json',
         body: JSON.stringify({
-          details: { family: 'llama', parameter_size: '8B', format: 'gguf' },
-          capabilities: ['completion'],
+          details: {
+            family: isVision ? 'qwen2vl' : 'llama',
+            parameter_size: isVision ? '7B' : '8B',
+            format: 'gguf',
+          },
+          capabilities: isVision ? ['completion', 'vision'] : ['completion'],
         }),
       });
       return;
@@ -418,6 +434,11 @@ test('does not crash or block typed prompts when selecting a figure with a non-v
   await page.getByRole('button', { name: 'Generate' }).click();
 
   await expect(page.getByText('Answered cleanly from text.')).toBeVisible();
+  await expect(
+    page.getByText(
+      'Images were not read because no vision model is selected (llama3.1:8b is text-only). Select a vision model in Settings to include figures.',
+    ),
+  ).toBeVisible();
   await expect(page.getByText('Generation failed')).toBeHidden();
   expect(chatRequests).toHaveLength(1);
   expect(chatRequests[0]?.model).toBe('llama3.1:8b');

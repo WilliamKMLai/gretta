@@ -780,10 +780,131 @@ describe('useGeneration — non-vision resilience and runtime fallback', () => {
     expect(toastSpies.error).not.toHaveBeenCalled();
     expect(useStreamStore.getState().status).toBe('completed');
     expect(useStreamStore.getState().text).toBe('Text-only reply');
+    expect(useStreamStore.getState().imagesSkippedReason).toBe(
+      'Images were not read because no vision model is selected (llama3.1:8b is text-only). Select a vision model in Settings to include figures.',
+    );
     expect(calls).toHaveLength(1);
     expect(calls[0]?.messages).toEqual([
       { role: 'user', content: 'What statistical test fits a dose-response curve?' },
     ]);
+  });
+
+  it('allows {{input}} templates and Refine runs with hasSkippedSelectionImage on figure-only selections', async () => {
+    const { client, calls } = makeClient(scripted([token('Refined text-only'), done()]));
+    const { office } = makeOffice({
+      getSelection: vi.fn(() => Promise.resolve({ text: '\u0001', isEmpty: false })),
+    });
+    setServices({ ollama: client, office, clipboard: makeClipboard().clipboard });
+
+    const inputTemplate: PromptTemplate = {
+      ...template,
+      id: 'tpl-ask-selection',
+      user: 'Question: {{input}}\n\nContext: {{selection}}',
+      requires: ['selection', 'input'],
+    };
+
+    const { result } = renderHook(() => useGeneration());
+    await act(async () => {
+      await result.current.generate(
+        baseInput({
+          template: inputTemplate,
+          draft: 'Summarize the experimental setup',
+          contextSource: 'selection',
+          model: 'llama3.1:8b',
+          hasSkippedSelectionImage: true,
+        }),
+      );
+    });
+
+    expect(toastSpies.error).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.model).toBe('llama3.1:8b');
+    expect(useStreamStore.getState().imagesSkippedReason).toBe(
+      'Images were not read because no vision model is selected (llama3.1:8b is text-only). Select a vision model in Settings to include figures.',
+    );
+
+    await act(async () => {
+      await result.current.generate(
+        baseInput({
+          template,
+          draft: 'Tighten to one sentence',
+          contextSource: 'selection',
+          model: 'llama3.1:8b',
+          priorResult: 'Previous draft prose.',
+          hasSkippedSelectionImage: true,
+        }),
+      );
+    });
+
+    expect(toastSpies.error).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.model).toBe('llama3.1:8b');
+    expect(calls[1]?.messages[1]?.content).toContain('Tighten to one sentence');
+    expect(calls[1]?.messages[1]?.content).toContain(
+      '--- previous result ---\nPrevious draft prose.',
+    );
+    expect(useStreamStore.getState().imagesSkippedReason).toBe(
+      'Images were not read because no vision model is selected (llama3.1:8b is text-only). Select a vision model in Settings to include figures.',
+    );
+  });
+
+  it('skips KB figure pixels without swapping models and sets imagesSkippedReason when visionModel is null', async () => {
+    const { client, calls } = makeClient(scripted([token('Grounded text-only'), done()]));
+    const { office } = makeOffice({
+      getDocumentSetting: vi.fn((key: string) =>
+        Promise.resolve(key === KB_BINDING_KEY ? JSON.stringify(['refs']) : null),
+      ),
+    });
+    const getFigure = vi.fn(() => Promise.resolve(null));
+    const kb: KnowledgeBaseClient = {
+      health: vi.fn(),
+      listCollections: vi.fn(),
+      upsertCollection: vi.fn(),
+      deleteCollection: vi.fn(),
+      reindexCollection: vi.fn(),
+      getFigure,
+      pickFolder: vi.fn(),
+      query: vi.fn(() =>
+        Promise.resolve([
+          {
+            collectionId: 'refs',
+            source: 'kinetics.pdf',
+            locator: { page: 3, paragraph: null },
+            text: 'Figure 2: Dose-response curve across 0.1–100 uM.',
+            score: 0.94,
+            figure: { id: 'fig-2', caption: 'Figure 2: Dose-response curve', described: false },
+          },
+        ]),
+      ),
+    };
+
+    setServices({ ollama: client, office, clipboard: makeClipboard().clipboard, kb });
+    useSettingsStore.getState().setSettings({ kbEnabled: true });
+
+    const { result } = renderHook(() => useGeneration());
+    await act(async () => {
+      await result.current.generate(
+        baseInput({
+          template: null,
+          draft: 'What does Figure 2 report?',
+          contextSource: 'none',
+          model: 'llama3.1:8b',
+          visionModel: null,
+        }),
+      );
+    });
+
+    expect(getFigure).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.model).toBe('llama3.1:8b');
+    expect(calls[0]?.messages[0]?.images).toBeUndefined();
+    expect(useStreamStore.getState().status).toBe('completed');
+    expect(useStreamStore.getState().imagesSkippedReason).toBe(
+      'Images were not read because no vision model is selected (llama3.1:8b is text-only). Select a vision model in Settings to include figures.',
+    );
+    expect(toastSpies.info).toHaveBeenCalledWith(
+      "llama3.1:8b can't read images — answering without retrieved figures.",
+    );
   });
 
   it('gracefully retries without images when Ollama returns HTTP 400 "this model does not support image input"', async () => {
@@ -840,6 +961,9 @@ describe('useGeneration — non-vision resilience and runtime fallback', () => {
     expect(useStreamStore.getState().status).toBe('completed');
     expect(useStreamStore.getState().error).toBeNull();
     expect(useStreamStore.getState().text).toBe('Answered from text only.');
+    expect(useStreamStore.getState().imagesSkippedReason).toBe(
+      'Images were not read because no vision model is selected (qwen-local-safetensors is text-only). Select a vision model in Settings to include figures.',
+    );
     expect(toastSpies.info).toHaveBeenCalledWith(
       "qwen-local-safetensors doesn't support image input — answering from text only.",
     );

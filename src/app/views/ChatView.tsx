@@ -26,8 +26,8 @@ import {
   ImageAttachButton,
   ResponseView,
   VISION_CAPABILITY,
+  describeSkippedImages,
   describeVisionProblem,
-  findVisionFallbackCandidate,
   useAttachmentsStore,
   useGeneration,
   useImageAttach,
@@ -45,7 +45,7 @@ import { useSettingsStore } from '../../features/settings';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
 import { ollamaKeys } from '../../hooks/useOllamaQueries';
 import type { HostInfo } from '../../services/office';
-import type { OllamaModel, OllamaModelDetails } from '../../services/ollama';
+import type { OllamaModelDetails } from '../../services/ollama';
 import type { ContextSource, PromptContextVar } from '../../types/domain';
 import { usePaneLayout } from '../../hooks/usePaneLayout';
 import { markdownToPlainText } from '../../utils/markdown';
@@ -220,28 +220,6 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
       return { model: primary, canSendImages: true, reason: null };
     }
 
-    if (configuredVision === null && primaryInfo !== null) {
-      let installed = queryClient.getQueryData<OllamaModel[]>(ollamaKeys.models);
-      if (installed === undefined) {
-        try {
-          installed = await queryClient.fetchQuery({
-            queryKey: ollamaKeys.models,
-            queryFn: ({ signal }) => getServices().ollama.listModels(signal),
-            retry: false,
-          });
-        } catch {
-          installed = [];
-        }
-      }
-      const fallback = findVisionFallbackCandidate(installed ?? [], primary);
-      if (fallback !== null) {
-        const fallbackInfo = await fetchModelDetails(fallback, attempted);
-        if (fallbackInfo?.capabilities.includes(VISION_CAPABILITY) === true) {
-          return { model: fallback, canSendImages: true, reason: null };
-        }
-      }
-    }
-
     return {
       model: primary,
       canSendImages: false,
@@ -315,33 +293,51 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
         ? 'Write a prompt first'
         : undefined;
 
-  const isDocumentSelectionTextEmpty = async (): Promise<boolean> => {
+  const hasNonEmptyDocumentContext = async (
+    needed: ReadonlySet<PromptContextVar>,
+  ): Promise<boolean> => {
+    const office = getServices().office;
     try {
-      const selection = await getServices().office.getSelection();
-      return stripWordControlChars(selection.text).trim() === '';
+      if (needed.has('selection')) {
+        const selection = await office.getSelection();
+        if (stripWordControlChars(selection.text).trim() !== '') return true;
+      }
+      if (needed.has('paragraph')) {
+        const paragraph = await office.getParagraph();
+        if (stripWordControlChars(paragraph).trim() !== '') return true;
+      }
+      if (needed.has('document')) {
+        const doc = await office.getDocument();
+        if (stripWordControlChars(doc).trim() !== '') return true;
+      }
+      return false;
     } catch {
-      return true;
+      return false;
     }
   };
 
   /**
    * Stages `Context: Selection` figures and resolves how staged images should
    * be handled for this run (ADR-034 / ADR-035):
-   *  - When a vision-capable model is confirmed (`canSendImages`), sends
-   *    `images` and routes the run to that vision model.
-   *  - When `staged.length > 0 && !canSendImages`, typed prompts and runs with
-   *    text context proceed without the image (with an informational toast) so
-   *    having a text-only model loaded never blocks or crashes generation.
-   *  - Only when there is nothing left to send without the figure (e.g. a
+   *  - Strictly honors `visionModel ?? defaultModel` — never silently switches
+   *    to an unselected model.
+   *  - When the selected vision/default model is confirmed vision-capable
+   *    (`canSendImages`), sends `images` to that model.
+   *  - When `staged.length > 0 && !canSendImages`, runs gracefully as text-only
+   *    on `activeModel` (with an explicit notice in `ResponseView` and toast)
+   *    whenever there is text to work from (document context, `{{input}}` draft,
+   *    or `Refine` `priorResult`).
+   *  - Only when there is zero text to send without the figure (e.g. a
    *    selection-only template on an empty-text figure selection) do we toast
-   *    and stop cleanly in `idle`.
+   *    and stay cleanly in `idle`.
    */
   const prepareRunOptions = async (
     activeModel: string,
     activeDraft: string,
+    options?: { isRefine?: boolean },
   ): Promise<Pick<
     GenerationInput,
-    'model' | 'images' | 'visionModel' | 'hasSkippedSelectionImage'
+    'model' | 'images' | 'visionModel' | 'hasSkippedSelectionImage' | 'imagesSkippedReason'
   > | null> => {
     if (contextSource === 'selection') {
       const outcome: SelectionFigureOutcome = await attachSelectionFigures();
@@ -352,6 +348,12 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
 
     const staged = useAttachmentsStore.getState().images;
     if (staged.length === 0) {
+      if (kbEnabled) {
+        const effectiveVision = await resolveVisionForRun();
+        return effectiveVision.canSendImages
+          ? { model: activeModel, visionModel: effectiveVision.model }
+          : { model: activeModel, visionModel: null };
+      }
       return vision.canSendImages
         ? { model: activeModel, visionModel: vision.model }
         : { model: activeModel };
@@ -366,25 +368,26 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
       };
     }
 
-    const hasTypedFreePrompt = selectedPrompt === null && activeDraft.trim() !== '';
-    if (contextSource === 'selection') {
-      const selectionTextEmpty = await isDocumentSelectionTextEmpty();
-      if (selectionTextEmpty && !hasTypedFreePrompt) {
-        toasts.info(
-          effectiveVision.reason ??
-            `${activeModel} can't read images — pick or download a vision model first.`,
-        );
-        return null;
-      }
+    const effectiveModel = effectiveVision.model ?? activeModel;
+    const isRefine = options?.isRefine === true;
+    const needed = neededVars(selectedPrompt, contextSource);
+    const hasInputOrRefineText = (usesInput && activeDraft.trim() !== '') || isRefine;
+    const hasDocText = hasInputOrRefineText ? false : await hasNonEmptyDocumentContext(needed);
+
+    if (!hasInputOrRefineText && !hasDocText) {
+      toasts.info(
+        effectiveVision.reason ??
+          `${effectiveModel} can't read images — select a vision model in Settings to include figures.`,
+      );
+      return null;
     }
 
     toasts.info(`${activeModel} can't read images — answering without the figure.`);
     return {
       model: activeModel,
       visionModel: null,
-      ...(contextSource === 'selection' && hasTypedFreePrompt
-        ? { hasSkippedSelectionImage: true }
-        : {}),
+      imagesSkippedReason: describeSkippedImages(effectiveModel),
+      ...(needed.has('selection') ? { hasSkippedSelectionImage: true } : {}),
     };
   };
 
@@ -422,7 +425,7 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
       toasts.info('Type how to change the result, then press Refine');
       return;
     }
-    const runOptions = await prepareRunOptions(model, draft);
+    const runOptions = await prepareRunOptions(model, draft, { isRefine: true });
     if (runOptions === null) return;
     lastSubmittedDraft.current = draft;
     await generation.generate({

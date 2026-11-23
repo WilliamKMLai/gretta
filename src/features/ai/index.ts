@@ -13,9 +13,8 @@ export { abortActiveGeneration, useGeneration, type UseGenerationResult } from '
 export { buildChatRequest, type GenerationInput, type RequestSettings } from './request';
 export {
   VISION_CAPABILITY,
-  VISION_FALLBACK_FAMILIES,
+  describeSkippedImages,
   describeVisionProblem,
-  findVisionFallbackCandidate,
   useVisionModel,
   type VisionModelState,
 } from './useVisionModel';

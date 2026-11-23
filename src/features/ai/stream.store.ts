@@ -30,6 +30,8 @@ export interface StreamRequestMeta {
   sources?: RetrievedChunk[];
   /** Budget outcome for this run (ADR-025). */
   budget?: BudgetResult;
+  /** Calm notice when staged or retrieved figures were not read because no vision model is selected. */
+  imagesSkippedReason?: string | null;
 }
 
 export interface StreamState {
@@ -43,9 +45,13 @@ export interface StreamState {
   sources: RetrievedChunk[];
   /** What had to be given up to fit the context window (ADR-025). */
   budget: BudgetResult | null;
+  /** Notice shown when images/figures were omitted due to lack of a vision model. */
+  imagesSkippedReason: string | null;
 
   /** idle/terminal → connecting; clears text, stats, and error. */
   start: (request: StreamRequestMeta) => void;
+  /** Updates the skipped-images notice on an active run (e.g. runtime fallback). */
+  setImagesSkippedReason: (reason: string | null) => void;
   /** connecting → streaming on first token; appends while streaming. */
   appendToken: (content: string) => void;
   /** connecting|streaming → completed. */
@@ -75,6 +81,7 @@ export const useStreamStore = create<StreamState>()((set, get) => ({
   request: null,
   sources: [],
   budget: null,
+  imagesSkippedReason: null,
 
   start: (request) => {
     if (!TERMINAL.includes(get().status)) return;
@@ -86,7 +93,13 @@ export const useStreamStore = create<StreamState>()((set, get) => ({
       request,
       sources: request.sources ?? [],
       budget: request.budget ?? null,
+      imagesSkippedReason: request.imagesSkippedReason ?? null,
     });
+  },
+
+  setImagesSkippedReason: (reason) => {
+    if (!ACTIVE.includes(get().status)) return;
+    set({ imagesSkippedReason: reason });
   },
 
   appendToken: (content) => {
@@ -119,6 +132,7 @@ export const useStreamStore = create<StreamState>()((set, get) => ({
       request: null,
       sources: [],
       budget: null,
+      imagesSkippedReason: null,
     });
   },
 
@@ -132,6 +146,7 @@ export const useStreamStore = create<StreamState>()((set, get) => ({
       request: { model: record.model, promptId: record.templateId ?? null },
       sources: record.sources ?? [],
       budget: null, // a restored record is not a live request
+      imagesSkippedReason: null,
     });
   },
 }));
