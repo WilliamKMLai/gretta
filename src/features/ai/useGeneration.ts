@@ -29,6 +29,7 @@
 import { useCallback, useMemo } from 'react';
 import { useAppToasts } from '../../components/toaster';
 import { getServices } from '../../app/services';
+import type { ChatRequest } from '../../services/ollama';
 import type { GenerationOutcome, GenerationStats, PromptContextVar } from '../../types/domain';
 import { OfficeError, StreamError, toAppError } from '../../types/errors';
 import { markdownToPlainText } from '../../utils/markdown';
@@ -83,6 +84,20 @@ let activeController: AbortController | null = null;
 let streamOwner: AbortController | null = null;
 let lastInput: GenerationInput | null = null;
 
+const VISION_UNSUPPORTED_PATTERN =
+  /does not support image|missing data required for image|image input|multimodal|mmproj/i;
+
+function isVisionUnsupportedError(cause: unknown): boolean {
+  return cause instanceof Error && VISION_UNSUPPORTED_PATTERN.test(cause.message);
+}
+
+function stripRequestImages(request: ChatRequest): ChatRequest {
+  return {
+    ...request,
+    messages: request.messages.map(({ role, content }) => ({ role, content })),
+  };
+}
+
 /** Aborts any in-flight generation (context retrieval, figures, or chat stream). */
 export function abortActiveGeneration(): void {
   activeController?.abort();
@@ -125,6 +140,10 @@ export function useGeneration(): UseGenerationResult {
         vars = await captureVars(neededVars(input.template, input.contextSource), input.draft);
         assertRequiredContext(requiredVars(input.template, input.contextSource), vars, {
           hasImages: attachedImages > 0,
+          hasSkippedSelectionImage:
+            input.hasSkippedSelectionImage === true &&
+            input.template === null &&
+            input.draft.trim() !== '',
         });
       } catch (cause) {
         const error = toAppError(
@@ -346,15 +365,64 @@ export function useGeneration(): UseGenerationResult {
         });
       };
 
-      let doneStats: GenerationStats | null = null;
-      try {
-        for await (const event of getServices().ollama.chat(request, controller.signal)) {
+      let activeRequest = request;
+      const requestHasImages = activeRequest.messages.some((m) => (m.images?.length ?? 0) > 0);
+      let didSendImages = attachedImages > 0;
+
+      const hasPromptText =
+        input.draft.trim() !== '' &&
+        (input.template === null ||
+          neededVars(input.template, input.contextSource).has('input') ||
+          input.priorResult !== undefined);
+      const hasDocText = (['selection', 'paragraph', 'document'] as const).some(
+        (key) => stripWordControlChars(budgetedVars[key] ?? '').trim() !== '',
+      );
+      const hasRetrievedText = retrieved !== null && retrieved.text.trim() !== '';
+      const hasPriorText = (input.priorResult ?? '').trim() !== '';
+      const hasFallbackText = hasPromptText || hasDocText || hasRetrievedText || hasPriorText;
+
+      const consumeStream = async (req: ChatRequest): Promise<GenerationStats | null> => {
+        let stats: GenerationStats | null = null;
+        for await (const event of getServices().ollama.chat(req, controller.signal)) {
           if (event.type === 'token') {
             onToken(event.content);
           } else {
             flushTokens();
-            doneStats = event.stats;
+            stats = event.stats;
           }
+        }
+        return stats;
+      };
+
+      let doneStats: GenerationStats | null;
+      try {
+        try {
+          doneStats = await consumeStream(activeRequest);
+        } catch (cause) {
+          if (!requestHasImages || isAborted() || wasReset() || !isVisionUnsupportedError(cause)) {
+            throw cause;
+          }
+          cancelFrame();
+          if (!hasFallbackText) {
+            releaseController();
+            useStreamStore.getState().reset();
+            toasts.info(
+              `${input.model} doesn't support image input. Choose or download a vision model to analyze figures.`,
+            );
+            return;
+          }
+          if (useStreamStore.getState().text !== '') {
+            useStreamStore.getState().start({
+              model: activeRequest.model,
+              promptId: input.template?.id ?? null,
+              sources,
+              budget,
+            });
+          }
+          activeRequest = stripRequestImages(activeRequest);
+          toasts.info(`${input.model} doesn't support image input — answering from text only.`);
+          doneStats = await consumeStream(activeRequest);
+          didSendImages = false;
         }
       } catch (cause) {
         releaseController();
@@ -394,15 +462,17 @@ export function useGeneration(): UseGenerationResult {
         // The only exact prompt size available anywhere: fold it back into the
         // per-model estimate so future budgets get more accurate (ADR-025).
         useCalibrationStore.getState().observe(
-          input.model,
-          request.messages.reduce((sum, message) => sum + message.content.length, 0),
+          activeRequest.model,
+          activeRequest.messages.reduce((sum, message) => sum + message.content.length, 0),
           doneStats.promptEvalCount,
         );
         const recordId = finalize(doneStats, 'completed');
         // Attachments belong to the question that was just answered. Cleared
-        // only on success, so a cancelled or failed run leaves them staged to
-        // retry with rather than making the user re-attach.
-        useAttachmentsStore.getState().clear();
+        // only when images were actually sent and completed, so skipped or
+        // cancelled/failed runs leave them staged rather than losing them.
+        if (didSendImages) {
+          useAttachmentsStore.getState().clear();
+        }
         const text = useStreamStore.getState().text;
         const services = getServices();
         if (settings.autoCopy) {

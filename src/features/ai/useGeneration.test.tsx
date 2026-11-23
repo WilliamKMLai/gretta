@@ -11,11 +11,12 @@ import type { ClipboardService } from '../../services/clipboard';
 import type { OfficeService, SelectionInfo } from '../../services/office';
 import type { ChatRequest, OllamaClient, StreamEvent } from '../../services/ollama';
 import type { GenerationStats, PromptTemplate } from '../../types/domain';
-import { StreamError } from '../../types/errors';
+import { OllamaError, StreamError } from '../../types/errors';
 import { useHistoryStore } from '../history';
 import { KB_BINDING_KEY, useKnowledgeBaseStore } from '../knowledgebase';
 import { useSettingsStore } from '../settings';
 import type { KnowledgeBaseClient } from '../../services/knowledgebase';
+import { useAttachmentsStore } from './attachments.store';
 import { useStreamStore } from './stream.store';
 import type { ToastAction } from '../../components/toaster';
 import type { GenerationInput } from './request';
@@ -175,6 +176,7 @@ beforeEach(() => {
     rafQueue = [];
   });
   abortActiveGeneration();
+  useAttachmentsStore.getState().clear();
   useStreamStore.getState().reset();
   useHistoryStore.setState({ records: [], activeRecordId: null });
   useKnowledgeBaseStore.setState({ boundCollectionIds: [], bindingLoaded: false, progress: {} });
@@ -751,5 +753,163 @@ describe('useGeneration — free prompts, settings, and post-actions', () => {
     );
     expect(calls[0]?.messages[1]?.content).toContain('Incubate at 37 C for 30 minutes.');
     expect(useStreamStore.getState().sources).toHaveLength(1);
+  });
+});
+
+describe('useGeneration — non-vision resilience and runtime fallback', () => {
+  it('allows typed free prompts with hasSkippedSelectionImage on figure-only selections without empty selection header', async () => {
+    const { client, calls } = makeClient(scripted([token('Text-only reply'), done()]));
+    const { office } = makeOffice({
+      getSelection: vi.fn(() => Promise.resolve({ text: '\u0001', isEmpty: false })),
+    });
+    setServices({ ollama: client, office, clipboard: makeClipboard().clipboard });
+
+    const { result } = renderHook(() => useGeneration());
+    await act(async () => {
+      await result.current.generate(
+        baseInput({
+          template: null,
+          draft: 'What statistical test fits a dose-response curve?',
+          contextSource: 'selection',
+          model: 'llama3.1:8b',
+          hasSkippedSelectionImage: true,
+        }),
+      );
+    });
+
+    expect(toastSpies.error).not.toHaveBeenCalled();
+    expect(useStreamStore.getState().status).toBe('completed');
+    expect(useStreamStore.getState().text).toBe('Text-only reply');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.messages).toEqual([
+      { role: 'user', content: 'What statistical test fits a dose-response curve?' },
+    ]);
+  });
+
+  it('gracefully retries without images when Ollama returns HTTP 400 "this model does not support image input"', async () => {
+    useAttachmentsStore.getState().add([
+      {
+        id: 'att-1',
+        name: 'Figure 1',
+        dataBase64: 'RklHX0JBU0U2NA==',
+        width: 100,
+        height: 100,
+        bytes: 12,
+      },
+    ]);
+
+    const calls: ChatRequest[] = [];
+    const client = {
+      chat: async function* (request: ChatRequest): AsyncGenerator<StreamEvent, void, undefined> {
+        calls.push(request);
+        await Promise.resolve();
+        if (request.messages.some((m) => (m.images?.length ?? 0) > 0)) {
+          throw new OllamaError(
+            'http',
+            'Ollama answered HTTP 400 — this model does not support image input.',
+            { code: '400' },
+          );
+        }
+        yield token('Answered from text only.');
+        yield done();
+      },
+    } as unknown as OllamaClient;
+
+    setServices({
+      ollama: client,
+      office: makeOffice({
+        getSelection: vi.fn(() => Promise.resolve({ text: '\u0001', isEmpty: false })),
+      }).office,
+      clipboard: makeClipboard().clipboard,
+    });
+
+    const { result } = renderHook(() => useGeneration());
+    await act(async () => {
+      await result.current.generate(
+        baseInput({
+          template: null,
+          draft: 'Explain the methods behind this plot',
+          contextSource: 'selection',
+          model: 'qwen-local-safetensors',
+          images: ['RklHX0JBU0U2NA=='],
+          visionModel: 'qwen-local-safetensors',
+        }),
+      );
+    });
+
+    expect(useStreamStore.getState().status).toBe('completed');
+    expect(useStreamStore.getState().error).toBeNull();
+    expect(useStreamStore.getState().text).toBe('Answered from text only.');
+    expect(toastSpies.info).toHaveBeenCalledWith(
+      "qwen-local-safetensors doesn't support image input — answering from text only.",
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.messages[0]?.images).toEqual(['RklHX0JBU0U2NA==']);
+    expect(calls[1]?.messages[0]?.images).toBeUndefined();
+    expect(calls[1]?.messages[0]?.content).toBe('Explain the methods behind this plot');
+    // Staged attachment stays intact since the figure was not actually processed.
+    expect(useAttachmentsStore.getState().images).toHaveLength(1);
+    expect(useHistoryStore.getState().records).toHaveLength(1);
+    expect(useHistoryStore.getState().records[0]?.outcome).toBe('completed');
+  });
+
+  it('resets cleanly to idle instead of crashing into error when HTTP 400 image rejection has zero text content', async () => {
+    useAttachmentsStore.getState().add([
+      {
+        id: 'att-only',
+        name: 'Figure 1',
+        dataBase64: 'RklHX0JBU0U2NA==',
+        width: 100,
+        height: 100,
+        bytes: 12,
+      },
+    ]);
+
+    const calls: ChatRequest[] = [];
+    const client = {
+      chat: async function* (request: ChatRequest): AsyncGenerator<StreamEvent, void, undefined> {
+        calls.push(request);
+        await Promise.resolve();
+        if (request.messages.some((m) => (m.images?.length ?? 0) > 0)) {
+          throw new OllamaError(
+            'http',
+            'Ollama answered HTTP 400 — this model does not support image input.',
+            { code: '400' },
+          );
+        }
+        yield done();
+      },
+    } as unknown as OllamaClient;
+
+    setServices({
+      ollama: client,
+      office: makeOffice({
+        getSelection: vi.fn(() => Promise.resolve({ text: '\u0001', isEmpty: false })),
+      }).office,
+      clipboard: makeClipboard().clipboard,
+    });
+
+    const { result } = renderHook(() => useGeneration());
+    await act(async () => {
+      await result.current.generate(
+        baseInput({
+          template,
+          draft: '',
+          contextSource: 'selection',
+          model: 'qwen-local-safetensors',
+          images: ['RklHX0JBU0U2NA=='],
+          visionModel: 'qwen-local-safetensors',
+        }),
+      );
+    });
+
+    expect(useStreamStore.getState().status).toBe('idle');
+    expect(useStreamStore.getState().error).toBeNull();
+    expect(calls).toHaveLength(1);
+    expect(toastSpies.info).toHaveBeenCalledWith(
+      "qwen-local-safetensors doesn't support image input. Choose or download a vision model to analyze figures.",
+    );
+    expect(useAttachmentsStore.getState().images).toHaveLength(1);
+    expect(useHistoryStore.getState().records).toHaveLength(0);
   });
 });

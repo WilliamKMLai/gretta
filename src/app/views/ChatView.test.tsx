@@ -12,7 +12,14 @@ import { usePromptsStore } from '../../features/prompts';
 import { useSettingsStore } from '../../features/settings';
 import type { KnowledgeBaseClient } from '../../services/knowledgebase';
 import { MockOfficeService, type HostInfo } from '../../services/office';
-import type { ChatRequest, OllamaClient, StreamEvent } from '../../services/ollama';
+import type {
+  ChatRequest,
+  OllamaClient,
+  OllamaModel,
+  OllamaModelDetails,
+  StreamEvent,
+} from '../../services/ollama';
+import { OllamaError } from '../../types/errors';
 import type { CollectionStatus } from '../../types/knowledgebase';
 import { initServices, setServices } from '../services';
 import { useUiStore } from '../ui.store';
@@ -229,7 +236,65 @@ describe('ChatView', () => {
     expect(useUiStore.getState().view).toBe('knowledge-base');
   });
 
-  it('surfaces vision.reason instead of "Select some text" when generating on a figure-only selection with a text-only model', async () => {
+  it('proceeds with text-only generation and omits images when a figure is selected and the user types a prompt on a non-vision model', async () => {
+    const user = userEvent.setup();
+    const requests: ChatRequest[] = [];
+    const pngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(() => Promise.resolve({ width: 32, height: 32, close: vi.fn() })),
+    );
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const urlSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue(`data:image/png;base64,${pngBase64}`);
+
+    try {
+      const mockOffice = new MockOfficeService({ initialText: '' });
+      mockOffice.setSelectedImages({
+        images: [{ name: 'Figure 1', mediaType: 'image/png', dataBase64: pngBase64 }],
+        undecodable: [],
+      });
+      setServices({ ollama: makeChatClient(requests, 'Text-only answer.'), office: mockOffice });
+      useUiStore.getState().setContextSource('selection');
+
+      renderChatView();
+
+      // Wait for useVisionModel (/api/show -> ['completion']) and live figure staging.
+      expect(await screen.findByRole('img', { name: 'Figure 1' })).toBeInTheDocument();
+      const warningText =
+        "Ollama reports that llama3.1:8b can't read images. Pick a vision model in Settings to send this.";
+      expect(await screen.findByText(warningText)).toBeInTheDocument();
+
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Explain this plot');
+      await user.click(screen.getByRole('button', { name: 'Generate' }));
+
+      expect(await screen.findByText('Text-only answer.')).toBeInTheDocument();
+      expect(
+        await screen.findByText("llama3.1:8b can't read images — answering without the figure."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Select some text/i)).not.toBeInTheDocument();
+      expect(screen.queryByText('Generation failed')).not.toBeInTheDocument();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.model).toBe('llama3.1:8b');
+      expect(requests[0]?.messages[0]?.images).toBeUndefined();
+      expect(requests[0]?.messages[0]?.content).toBe('Explain this plot');
+
+      // Inline Open Settings button in AttachmentStrip navigates directly to settings.
+      await user.click(screen.getByRole('button', { name: 'Open Settings' }));
+      expect(useUiStore.getState().view).toBe('settings');
+    } finally {
+      ctxSpy.mockRestore();
+      urlSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('surfaces vision.reason and stays idle when a selection-only template has nothing left to send on a figure-only selection', async () => {
     const user = userEvent.setup();
     const requests: ChatRequest[] = [];
     const pngBase64 =
@@ -253,20 +318,20 @@ describe('ChatView', () => {
         undecodable: [],
       });
       setServices({ ollama: makeChatClient(requests), office: mockOffice });
+      usePromptsStore.getState().setSelectedPrompt('builtin:proofreading');
       useUiStore.getState().setContextSource('selection');
 
       renderChatView();
 
-      // Wait for useVisionModel (/api/show -> ['completion']) and live figure staging.
       expect(await screen.findByRole('img', { name: 'Figure 1' })).toBeInTheDocument();
       const warningText =
         "Ollama reports that llama3.1:8b can't read images. Pick a vision model in Settings to send this.";
       expect(await screen.findByText(warningText)).toBeInTheDocument();
 
-      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Explain this plot');
       await user.click(screen.getByRole('button', { name: 'Generate' }));
 
       expect(requests).toHaveLength(0);
+      expect(useStreamStore.getState().status).toBe('idle');
       expect(screen.queryByText(/Select some text/i)).not.toBeInTheDocument();
       expect(screen.getAllByText(warningText).length).toBeGreaterThanOrEqual(2);
     } finally {
@@ -274,6 +339,151 @@ describe('ChatView', () => {
       urlSpy.mockRestore();
       vi.unstubAllGlobals();
     }
+  });
+
+  it('never sends images to a non-vision model when /api/show is still resolving on click or when /api/show fails', async () => {
+    const user = userEvent.setup();
+    const requests: ChatRequest[] = [];
+
+    useAttachmentsStore.getState().add([
+      {
+        id: 'att-race',
+        name: 'Figure 1',
+        dataBase64: 'RklHX0JBU0U2NA==',
+        width: 32,
+        height: 32,
+        bytes: 12,
+      },
+    ]);
+
+    let resolveShow!: (details: OllamaModelDetails) => void;
+    const base = makeChatClient(requests, 'Safe reply.');
+    setServices({
+      ollama: {
+        ...base,
+        showModel: () =>
+          new Promise<OllamaModelDetails>((resolve) => {
+            resolveShow = resolve;
+          }),
+      },
+    });
+
+    const { unmount } = renderChatView();
+    await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Summarize');
+
+    const clickPromise = user.click(screen.getByRole('button', { name: 'Generate' }));
+    // Complete /api/show as non-vision AFTER Generate was clicked.
+    resolveShow({
+      family: 'llama',
+      parameterSize: '8.0B',
+      quantizationLevel: 'Q4_K_M',
+      format: 'gguf',
+      capabilities: ['completion'],
+      contextLength: 4096,
+    });
+    await clickPromise;
+
+    expect(await screen.findByText('Safe reply.')).toBeInTheDocument();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.messages[0]?.images).toBeUndefined();
+    unmount();
+
+    // Now test /api/show failing with timeout/error.
+    useStreamStore.getState().reset();
+    useUiStore.getState().setDraft('');
+    const errorRequests: ChatRequest[] = [];
+    const baseErr = makeChatClient(errorRequests, 'Recovered reply.');
+    setServices({
+      ollama: {
+        ...baseErr,
+        showModel: () => Promise.reject(new OllamaError('timeout', 'Timed out')),
+      },
+    });
+
+    renderChatView();
+    await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Explain anyway');
+    await user.click(screen.getByRole('button', { name: 'Generate' }));
+
+    expect(await screen.findByText('Recovered reply.')).toBeInTheDocument();
+    expect(errorRequests).toHaveLength(1);
+    expect(errorRequests[0]?.messages[0]?.images).toBeUndefined();
+  });
+
+  it('auto-routes image runs to an installed vision model (llava:7b) while keeping text runs on defaultModel', async () => {
+    const user = userEvent.setup();
+    const requests: ChatRequest[] = [];
+    const installed: OllamaModel[] = [
+      {
+        name: 'llama3.1:8b',
+        size: 4_700_000_000,
+        modifiedAt: '2026-07-01T00:00:00Z',
+        parameterSize: '8B',
+        quantization: 'Q4_K_M',
+      },
+      {
+        name: 'llava:7b',
+        size: 4_700_000_000,
+        modifiedAt: '2026-07-01T00:00:00Z',
+        parameterSize: '7B',
+        quantization: 'Q4_0',
+      },
+    ];
+
+    useAttachmentsStore.getState().add([
+      {
+        id: 'att-vision',
+        name: 'Figure 1',
+        dataBase64: 'RklHX0JBU0U2NA==',
+        width: 32,
+        height: 32,
+        bytes: 12,
+      },
+    ]);
+
+    const base = makeChatClient(requests, 'Vision + text replies.');
+    setServices({
+      ollama: {
+        ...base,
+        listModels: () => Promise.resolve(installed),
+        showModel: (name) =>
+          Promise.resolve({
+            family: name.startsWith('llava') ? 'llava' : 'llama',
+            parameterSize: '7B',
+            quantizationLevel: 'Q4_K_M',
+            format: 'gguf',
+            capabilities: name === 'llava:7b' ? ['completion', 'vision'] : ['completion'],
+            contextLength: 4096,
+          }),
+      },
+    });
+
+    renderChatView();
+
+    expect(
+      await screen.findByText('Answered by llava:7b — switching models may take a moment.'),
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Describe Figure 1');
+    await user.click(screen.getByRole('button', { name: 'Generate' }));
+
+    await waitFor(() => {
+      expect(requests).toHaveLength(1);
+    });
+    expect(requests[0]?.model).toBe('llava:7b');
+    expect(requests[0]?.messages[0]?.images).toEqual(['RklHX0JBU0U2NA==']);
+    // Image run succeeded with images, so attachment was cleared; next text run uses llama3.1:8b!
+    expect(useAttachmentsStore.getState().images).toEqual([]);
+
+    const textarea = screen.getByRole('textbox', { name: 'Prompt' });
+    await user.clear(textarea);
+    await user.type(textarea, 'Plain text follow-up');
+    await user.click(screen.getByRole('button', { name: 'Generate' }));
+
+    await waitFor(() => {
+      expect(requests).toHaveLength(2);
+    });
+    expect(requests[1]?.model).toBe('llama3.1:8b');
+    expect(requests[1]?.messages[0]?.images).toBeUndefined();
   });
 
   it('surfaces the WMF metafile paste workaround without a second empty-selection error on figure-only chart selections', async () => {

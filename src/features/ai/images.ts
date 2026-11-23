@@ -132,8 +132,10 @@ async function prepareViaImageElement(file: Blob, name: string): Promise<Prepare
   if (typeof URL.createObjectURL !== 'function' || typeof Image === 'undefined') {
     return { ok: false, reason: `${name} could not be read as an image.` };
   }
-  const objectUrl = URL.createObjectURL(file);
+  let objectUrl: string | null = null;
   try {
+    objectUrl = URL.createObjectURL(file);
+    const resolvedUrl = objectUrl;
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const element = new Image();
       element.onload = () => {
@@ -142,7 +144,7 @@ async function prepareViaImageElement(file: Blob, name: string): Promise<Prepare
       element.onerror = () => {
         reject(new Error('Image element decode failed'));
       };
-      element.src = objectUrl;
+      element.src = resolvedUrl;
     });
     const rawWidth = img.naturalWidth || img.width || 800;
     const rawHeight = img.naturalHeight || img.height || 800;
@@ -150,7 +152,9 @@ async function prepareViaImageElement(file: Blob, name: string): Promise<Prepare
   } catch {
     return { ok: false, reason: `${name} could not be read as an image.` };
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    if (objectUrl !== null) {
+      URL.revokeObjectURL(objectUrl);
+    }
   }
 }
 
@@ -180,9 +184,17 @@ export async function prepareImage(file: Blob, name: string): Promise<PrepareIma
 
   if (bitmap !== null) {
     try {
-      return encodeToPng(bitmap, bitmap.width, bitmap.height, name);
+      const rawWidth = bitmap.width || 800;
+      const rawHeight = bitmap.height || 800;
+      return encodeToPng(bitmap, rawWidth, rawHeight, name);
+    } catch {
+      return { ok: false, reason: `${name} could not be encoded.` };
     } finally {
-      bitmap.close();
+      try {
+        bitmap.close();
+      } catch {
+        // Ignore close errors on broken ImageBitmap handles.
+      }
     }
   }
 

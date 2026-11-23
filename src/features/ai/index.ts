@@ -11,12 +11,19 @@ export { ModelPicker } from './components/ModelPicker';
 export { ResponseView } from './components/ResponseView';
 export { abortActiveGeneration, useGeneration, type UseGenerationResult } from './useGeneration';
 export { buildChatRequest, type GenerationInput, type RequestSettings } from './request';
-export { useVisionModel, VISION_CAPABILITY, type VisionModelState } from './useVisionModel';
+export {
+  VISION_CAPABILITY,
+  VISION_FALLBACK_FAMILIES,
+  describeVisionProblem,
+  findVisionFallbackCandidate,
+  useVisionModel,
+  type VisionModelState,
+} from './useVisionModel';
 export { useAttachmentsStore, MAX_ATTACHMENTS } from './attachments.store';
 export { prepareImage, type PreparedImage } from './images';
 export { ImageAttachButton } from './components/ImageAttachButton';
 export { DocumentFigureButton } from './components/DocumentFigureButton';
-export { AttachmentStrip } from './components/AttachmentStrip';
+export { AttachmentStrip, type AttachmentStripProps } from './components/AttachmentStrip';
 export {
   MAX_SELECTION_OOXML_CHARS,
   useImageAttach,

@@ -8,8 +8,8 @@
  * settings-panel warning is read by people already in Settings; this one
  * appears at the moment the user does the thing that will not work, which is
  * the only moment they are motivated to fix it. It states the model, what it
- * cannot do, and where to change it — a warning without the fix is just an
- * apology.
+ * cannot do, and gives immediate inline actions — a 1-click vision model
+ * download plus direct access to Settings.
  */
 import type { ReactElement } from 'react';
 import {
@@ -22,8 +22,14 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import { DismissRegular } from '@fluentui/react-icons';
+import { ModelPullControl } from '../../../components/ModelPullControl';
+import { isModelInstalled, useModelPull } from '../../../hooks/useModelPull';
+import { useModels } from '../../../hooks/useOllamaQueries';
+import { useSettingsStore } from '../../settings';
 import { useAttachmentsStore } from '../attachments.store';
 import { useVisionModel } from '../useVisionModel';
+
+const RECOMMENDED_VISION_MODEL = 'llava:7b';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
@@ -47,17 +53,50 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusCircular,
   },
   dimmed: { opacity: 0.5 },
+  recovery: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: tokens.spacingVerticalXS,
+  },
+  recoveryActions: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    gap: tokens.spacingHorizontalS,
+  },
 });
 
-export function AttachmentStrip(): ReactElement | null {
+export interface AttachmentStripProps {
+  onOpenSettings?: (() => void) | undefined;
+}
+
+export function AttachmentStrip({
+  onOpenSettings,
+}: AttachmentStripProps = {}): ReactElement | null {
   const styles = useStyles();
   const images = useAttachmentsStore((state) => state.images);
   const remove = useAttachmentsStore((state) => state.remove);
   const vision = useVisionModel();
+  const models = useModels();
+
+  const pullVisionModel = useModelPull(RECOMMENDED_VISION_MODEL, {
+    onSuccess: (pulled) => {
+      const currentDefault = useSettingsStore.getState().defaultModel;
+      useSettingsStore.getState().setSettings({
+        visionModel: pulled,
+        ...(currentDefault === null ? { defaultModel: pulled } : {}),
+      });
+    },
+  });
 
   if (images.length === 0) return null;
 
   const blocked = vision.reason !== null;
+  const installed = models.data ?? [];
+  const showPullControl =
+    blocked &&
+    (pullVisionModel.isPulling ||
+      (!models.isLoading && !isModelInstalled(installed, RECOMMENDED_VISION_MODEL)));
 
   return (
     <div className={styles.root}>
@@ -88,9 +127,33 @@ export function AttachmentStrip(): ReactElement | null {
       </div>
 
       {blocked ? (
-        <MessageBar intent="warning">
-          <MessageBarBody>{vision.reason}</MessageBarBody>
-        </MessageBar>
+        <div className={styles.recovery}>
+          <MessageBar intent="warning" layout="multiline">
+            <MessageBarBody>{vision.reason}</MessageBarBody>
+          </MessageBar>
+          {showPullControl || onOpenSettings !== undefined ? (
+            <div className={styles.recoveryActions}>
+              {showPullControl ? (
+                <ModelPullControl
+                  modelName={RECOMMENDED_VISION_MODEL}
+                  isPulling={pullVisionModel.isPulling}
+                  status={pullVisionModel.status}
+                  completed={pullVisionModel.completed}
+                  total={pullVisionModel.total}
+                  fraction={pullVisionModel.fraction}
+                  error={pullVisionModel.error}
+                  onStart={pullVisionModel.startPull}
+                  onCancel={pullVisionModel.cancelPull}
+                />
+              ) : null}
+              {onOpenSettings !== undefined ? (
+                <Button size="small" appearance="secondary" onClick={onOpenSettings}>
+                  Open Settings
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       ) : vision.isSeparateModel ? (
         // Not a problem, but not free either: Ollama unloads the general model
         // and loads this one, so the first image run after a text run is slow
