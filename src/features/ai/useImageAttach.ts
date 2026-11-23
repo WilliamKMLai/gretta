@@ -117,12 +117,17 @@ export async function scanSelectionFigures(
   if (inline.length > 0) {
     const prepared = await decodeSelectionImages(inline, isCancelled);
     if (prepared === null) return { kind: 'cancelled' };
-    return {
-      kind: 'ok',
-      prepared,
-      undecodable: [],
-      selectionTextEmpty: false,
-    };
+    if (prepared.length > 0) {
+      return {
+        kind: 'ok',
+        prepared,
+        undecodable: [],
+        selectionTextEmpty: false,
+      };
+    }
+    // Inline picture bytes failed to decode (e.g. an inline WMF/EMF chart or
+    // inline SVG whose raster fallback lives in OOXML) — fall through to the
+    // bounded OOXML scan below.
   }
 
   let selectionText: string;

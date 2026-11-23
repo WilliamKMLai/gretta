@@ -50,19 +50,38 @@ function isOfficeExtensionErrorLike(value: unknown): value is { code: string; me
   );
 }
 
+function sniffBareBase64MediaType(dataBase64: string): string {
+  // `<svg` (`PHN2Z` / `PHN2Zy`) or `<?xml` (`PD94bWw`) — `<img>` rejects SVG
+  // bytes wrapped in an `image/png` Blob, so bare SVG payloads need the real
+  // vector MIME type.
+  if (dataBase64.startsWith('PHN2Z') || dataBase64.startsWith('PD94bWw')) {
+    return 'image/svg+xml';
+  }
+  // Little-endian (`II*\0` → `SUkq`) and big-endian (`MM\0*` → `TU0A`) TIFF.
+  if (dataBase64.startsWith('SUkq') || dataBase64.startsWith('TU0A')) {
+    return 'image/tiff';
+  }
+  return 'image/png';
+}
+
 /**
  * Normalizes what `getBase64ImageSrc()` returns.
  *
  * Word is documented as returning "the base64 encoded image", and hosts differ
  * on whether that carries a `data:` prefix. Both shapes are accepted; when the
- * prefix is absent the type is unknown, and `image/png` is a safe label because
- * browsers sniff the actual bytes rather than trusting a Blob's declared type.
+ * prefix is absent, SVG and TIFF magic headers are sniffed before defaulting to
+ * `image/png`.
  */
 export function splitBase64Image(source: string): { mediaType: string; dataBase64: string } {
-  const match = /^data:([^;,]+)[^,]*,(.*)$/su.exec(source.trim());
-  return match === null
-    ? { mediaType: 'image/png', dataBase64: source.trim() }
-    : { mediaType: (match[1] ?? 'image/png').toLowerCase(), dataBase64: match[2] ?? '' };
+  const trimmed = source.trim();
+  const match = /^data:([^;,]+)[^,]*,(.*)$/su.exec(trimmed);
+  if (match !== null) {
+    return {
+      mediaType: (match[1] ?? 'image/png').toLowerCase(),
+      dataBase64: (match[2] ?? '').trim(),
+    };
+  }
+  return { mediaType: sniffBareBase64MediaType(trimmed), dataBase64: trimmed };
 }
 
 function wrapOfficeFailure(operation: string, cause: unknown): OfficeError {
@@ -237,10 +256,16 @@ export class WordOfficeService implements OfficeService {
       if (sources.length === 0) return [];
       await context.sync();
 
-      return sources.map((source, index) => ({
-        name: `Figure ${String(index + 1)}`,
-        ...splitBase64Image(source.value),
-      }));
+      const images: DocumentImage[] = [];
+      for (const source of sources) {
+        const parsed = splitBase64Image(source.value);
+        if (parsed.dataBase64 === '') continue;
+        images.push({
+          name: `Figure ${String(images.length + 1)}`,
+          ...parsed,
+        });
+      }
+      return images;
     });
   }
 

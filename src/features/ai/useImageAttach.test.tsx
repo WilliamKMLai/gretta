@@ -132,4 +132,84 @@ describe('useImageAttach — attachSelectionFigures', () => {
     );
     expect(useAttachmentsStore.getState().images).toEqual([]);
   });
+
+  it('falls through to OOXML when inlinePictures returns undecodable WMF/SVG bytes so metafiles and OOXML raster twins still work', async () => {
+    // Reject the first decode attempt (inline WMF bytes) while succeeding on OOXML's PNG fallback.
+    let call = 0;
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(() => {
+        call += 1;
+        if (call === 1) return Promise.reject(new Error('WMF/SVG inline bytes rejected'));
+        return Promise.resolve({ width: 64, height: 64, close: vi.fn() });
+      }),
+    );
+    class RejectingImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_v: string) {
+        queueMicrotask(() => {
+          this.onerror?.();
+        });
+      }
+    }
+    vi.stubGlobal('Image', RejectingImage);
+
+    const getSelectedInlinePictures = vi.fn(() =>
+      Promise.resolve([{ name: 'Figure 1', mediaType: 'image/png', dataBase64: PNG_B64 }]),
+    );
+    const getSelectedImages = vi.fn(() =>
+      Promise.resolve({
+        images: [{ name: '/word/media/image1.png', mediaType: 'image/png', dataBase64: PNG_B64 }],
+        undecodable: [],
+      }),
+    );
+    setServices({
+      office: {
+        getSelectedInlinePictures,
+        getSelection: vi.fn(() => Promise.resolve({ text: '\u0001', isEmpty: true })),
+        getSelectedImages,
+      } as unknown as OfficeService,
+    });
+
+    const { result } = renderHook(() => useImageAttach());
+    let outcome: string | undefined;
+    await act(async () => {
+      outcome = await result.current.attachSelectionFigures();
+    });
+
+    expect(outcome).toBe('attached');
+    expect(getSelectedInlinePictures).toHaveBeenCalledTimes(1);
+    expect(getSelectedImages).toHaveBeenCalledTimes(1);
+    expect(useAttachmentsStore.getState().images).toHaveLength(1);
+
+    // Also verify an inline WMF chart (where inline decode fails AND OOXML reports undecodable) surfaces the metafile toast.
+    useAttachmentsStore.getState().clear();
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(() => Promise.reject(new Error('WMF bytes'))),
+    );
+    setServices({
+      office: {
+        getSelectedInlinePictures: vi.fn(() =>
+          Promise.resolve([
+            { name: 'Figure 1', mediaType: 'image/png', dataBase64: 'V01GQllURVM=' },
+          ]),
+        ),
+        getSelection: vi.fn(() => Promise.resolve({ text: '\u0001', isEmpty: true })),
+        getSelectedImages: vi.fn(() =>
+          Promise.resolve({ images: [], undecodable: ['image/x-wmf'] }),
+        ),
+      } as unknown as OfficeService,
+    });
+
+    let wmfOutcome: string | undefined;
+    await act(async () => {
+      wmfOutcome = await result.current.attachSelectionFigures();
+    });
+    expect(wmfOutcome).toBe('undecodable');
+    expect(toastSpies.info).toHaveBeenCalledWith(
+      expect.stringMatching(/metafile.*paste it into the prompt box/i),
+    );
+  });
 });

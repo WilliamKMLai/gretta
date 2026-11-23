@@ -413,6 +413,24 @@ describe('WordOfficeService · figure selections, fallbacks, and selection event
       images: [{ name: 'Figure 1', mediaType: 'image/png', dataBase64: 'SU5MSU5F' }],
       undecodable: [],
     });
+
+    // Empty getBase64ImageSrc() stubs are skipped rather than returned as blank images.
+    const emptyInlinePictures = {
+      items: [
+        { getBase64ImageSrc: () => ({ value: '   ' }) },
+        { getBase64ImageSrc: () => ({ value: 'data:image/png;base64,' }) },
+      ],
+      load: () => undefined,
+    };
+    const emptyContext = {
+      document: { getSelection: () => ({ inlinePictures: emptyInlinePictures }) },
+      sync: () => Promise.resolve(),
+    };
+    globals.Word = {
+      run: (cb: (c: typeof emptyContext) => Promise<unknown>) => cb(emptyContext),
+    };
+    await expect(service().getSelectedInlinePictures()).resolves.toEqual([]);
+    await expect(service().getSelectedImages()).resolves.toEqual({ images: [], undecodable: [] });
   });
 
   it('onSelectionChanged registers DocumentSelectionChanged and removes the handler on unsubscribe', () => {
@@ -484,5 +502,22 @@ describe('splitBase64Image', () => {
 
   it('trims surrounding whitespace', () => {
     expect(splitBase64Image('  AAAB\n').dataBase64).toBe('AAAB');
+  });
+
+  it('sniffs bare base64 magic prefixes for SVG and TIFF before defaulting to image/png', () => {
+    const svgTag = btoa('<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const xmlSvg = btoa('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>');
+    expect(splitBase64Image(svgTag)).toEqual({ mediaType: 'image/svg+xml', dataBase64: svgTag });
+    expect(splitBase64Image(xmlSvg)).toEqual({ mediaType: 'image/svg+xml', dataBase64: xmlSvg });
+
+    // Little-endian (II*\0 -> SUkqAA==) and big-endian (MM\0* -> TU0AKg==) TIFF headers.
+    expect(splitBase64Image('SUkqAA==')).toEqual({
+      mediaType: 'image/tiff',
+      dataBase64: 'SUkqAA==',
+    });
+    expect(splitBase64Image('TU0AKg==')).toEqual({
+      mediaType: 'image/tiff',
+      dataBase64: 'TU0AKg==',
+    });
   });
 });
