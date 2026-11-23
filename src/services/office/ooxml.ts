@@ -20,7 +20,7 @@
  */
 import { XMLParser } from 'fast-xml-parser';
 
-/** Raster content types a browser can actually decode into pixels. */
+/** Raster content types a browser (or macOS WKWebView) can decode into pixels. */
 const DECODABLE = new Set([
   'image/png',
   'image/jpeg',
@@ -28,7 +28,18 @@ const DECODABLE = new Set([
   'image/gif',
   'image/bmp',
   'image/webp',
+  'image/tiff',
+  'image/tif',
+  'image/x-tiff',
 ]);
+
+/**
+ * Vector SVG parts: Word/Office 365 frequently emits BOTH a raster fallback
+ * (`image1.png`) and the vector source (`image2.svg`) for a single figure,
+ * while standalone SVGs in some macOS Word documents omit the raster twin.
+ * Including SVG only when no raster part is present avoids double-attaching.
+ */
+const SVG_MEDIA_TYPE = 'image/svg+xml';
 
 /** Vector/metafile types Word emits that no browser can decode (ADR-035). */
 const METAFILE = new Set(['image/x-emf', 'image/x-wmf', 'image/emf', 'image/wmf']);
@@ -95,7 +106,8 @@ export function imagesFromOoxml(xml: string): OoxmlImageScan {
   const pkg = parsed['pkg:package'] ?? parsed.package;
   if (!isRecord(pkg)) return { images: [], undecodable: [] };
 
-  const images: OoxmlImage[] = [];
+  const rasterImages: OoxmlImage[] = [];
+  const svgImages: OoxmlImage[] = [];
   const undecodable: string[] = [];
 
   for (const part of asArray(pkg['pkg:part'] ?? pkg.part)) {
@@ -105,9 +117,12 @@ export function imagesFromOoxml(xml: string): OoxmlImageScan {
     const mediaType = contentType.toLowerCase().split(';')[0]?.trim() ?? '';
     if (!mediaType.startsWith('image/')) continue;
 
+    const isRaster = DECODABLE.has(mediaType);
+    const isSvg = mediaType === SVG_MEDIA_TYPE;
+
     // Reported whether or not it is a known metafile: the user can see a
     // picture, so anything we cannot turn into pixels needs explaining.
-    if (!DECODABLE.has(mediaType)) {
+    if (!isRaster && !isSvg) {
       undecodable.push(mediaType);
       continue;
     }
@@ -118,13 +133,18 @@ export function imagesFromOoxml(xml: string): OoxmlImageScan {
     if (dataBase64 === '') continue;
 
     const partName = part['@pkg:name'] ?? part['@name'];
-    images.push({
+    const image: OoxmlImage = {
       name: typeof partName === 'string' ? partName : 'figure',
       mediaType,
       dataBase64,
-    });
+    };
+    if (isSvg) svgImages.push(image);
+    else rasterImages.push(image);
   }
 
+  // Office 365 embeds both a PNG fallback and the SVG source for one vector
+  // figure; keep only the raster parts when present so we never attach twice.
+  const images = rasterImages.length > 0 ? rasterImages : svgImages;
   return { images, undecodable };
 }
 

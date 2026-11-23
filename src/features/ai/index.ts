@@ -17,4 +17,10 @@ export { prepareImage, type PreparedImage } from './images';
 export { ImageAttachButton } from './components/ImageAttachButton';
 export { DocumentFigureButton } from './components/DocumentFigureButton';
 export { AttachmentStrip } from './components/AttachmentStrip';
-export { useImageAttach, type UseImageAttachResult } from './useImageAttach';
+export {
+  MAX_SELECTION_OOXML_CHARS,
+  useImageAttach,
+  type SelectionFigureOutcome,
+  type UseImageAttachResult,
+} from './useImageAttach';
+export { SELECTION_DEBOUNCE_MS, useSelectionFigures } from './useSelectionFigures';

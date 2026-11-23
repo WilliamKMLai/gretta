@@ -311,6 +311,175 @@ describe('WordOfficeService · failure normalization and gating', () => {
   });
 });
 
+describe('WordOfficeService · figure selections, fallbacks, and selection events', () => {
+  it('getSelection strips Word inline-object control characters while preserving tabs and newlines', async () => {
+    const context = {
+      document: {
+        getSelection: () => ({
+          text: '\u0001\u0007\u0013\u0014\u0015',
+          load: () => undefined,
+        }),
+      },
+      sync: () => Promise.resolve(),
+    };
+    globals.Word = { run: (cb: (c: typeof context) => Promise<unknown>) => cb(context) };
+    await expect(service().getSelection()).resolves.toEqual({ text: '', isEmpty: true });
+
+    const captionContext = {
+      document: {
+        getSelection: () => ({
+          text: '\u0001Figure 1.\tPanel A\nResults',
+          load: () => undefined,
+        }),
+      },
+      sync: () => Promise.resolve(),
+    };
+    globals.Word = {
+      run: (cb: (c: typeof captionContext) => Promise<unknown>) => cb(captionContext),
+    };
+    await expect(service().getSelection()).resolves.toEqual({
+      text: 'Figure 1.\tPanel A\nResults',
+      isEmpty: false,
+    });
+  });
+
+  it('getSelection falls back to getSelectedDataAsync(Text) or empty selection when Word.run fails on a floating shape', async () => {
+    globals.Word = {
+      run: () =>
+        Promise.reject(Object.assign(new Error('shape selected'), { code: 'InvalidSelection' })),
+    };
+    globals.Office = {
+      CoercionType: { Text: 'text', Ooxml: 'ooxml' },
+      AsyncResultStatus: { Succeeded: 'succeeded', Failed: 'failed' },
+      context: {
+        requirements: { isSetSupported: () => true },
+        document: {
+          getSelectedDataAsync: (
+            _type: string,
+            cb: (r: { status: string; value?: string }) => void,
+          ) => {
+            cb({ status: 'succeeded', value: '\u0001' });
+          },
+        },
+      },
+    };
+    await expect(service().getSelection()).resolves.toEqual({ text: '', isEmpty: true });
+
+    // When getSelectedDataAsync(Text) also fails (pure drawing canvas), resolves empty rather than throwing.
+    globals.Office = {
+      CoercionType: { Text: 'text', Ooxml: 'ooxml' },
+      AsyncResultStatus: { Succeeded: 'succeeded', Failed: 'failed' },
+      context: {
+        requirements: { isSetSupported: () => true },
+        document: {
+          getSelectedDataAsync: (_type: string, cb: (r: { status: string }) => void) => {
+            cb({ status: 'failed' });
+          },
+        },
+      },
+    };
+    await expect(service().getSelection()).resolves.toEqual({ text: '', isEmpty: true });
+  });
+
+  it('getSelectedImages falls back to getSelectedInlinePictures when OOXML has no media parts', async () => {
+    const emptyPkg =
+      '<?xml version="1.0"?><pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage"></pkg:package>';
+    globals.Office = {
+      CoercionType: { Text: 'text', Ooxml: 'ooxml' },
+      AsyncResultStatus: { Succeeded: 'succeeded', Failed: 'failed' },
+      context: {
+        requirements: { isSetSupported: () => true },
+        document: {
+          getSelectedDataAsync: (
+            _type: string,
+            cb: (r: { status: string; value: string }) => void,
+          ) => {
+            cb({ status: 'succeeded', value: emptyPkg });
+          },
+        },
+      },
+    };
+    const inlinePictures = {
+      items: [{ getBase64ImageSrc: () => ({ value: 'data:image/png;base64,SU5MSU5F' }) }],
+      load: () => undefined,
+    };
+    const context = {
+      document: { getSelection: () => ({ inlinePictures }) },
+      sync: () => Promise.resolve(),
+    };
+    globals.Word = { run: (cb: (c: typeof context) => Promise<unknown>) => cb(context) };
+
+    await expect(service().getSelectedImages()).resolves.toEqual({
+      images: [{ name: 'Figure 1', mediaType: 'image/png', dataBase64: 'SU5MSU5F' }],
+      undecodable: [],
+    });
+
+    // Empty getBase64ImageSrc() stubs are skipped rather than returned as blank images.
+    const emptyInlinePictures = {
+      items: [
+        { getBase64ImageSrc: () => ({ value: '   ' }) },
+        { getBase64ImageSrc: () => ({ value: 'data:image/png;base64,' }) },
+      ],
+      load: () => undefined,
+    };
+    const emptyContext = {
+      document: { getSelection: () => ({ inlinePictures: emptyInlinePictures }) },
+      sync: () => Promise.resolve(),
+    };
+    globals.Word = {
+      run: (cb: (c: typeof emptyContext) => Promise<unknown>) => cb(emptyContext),
+    };
+    await expect(service().getSelectedInlinePictures()).resolves.toEqual([]);
+    await expect(service().getSelectedImages()).resolves.toEqual({ images: [], undecodable: [] });
+  });
+
+  it('onSelectionChanged registers DocumentSelectionChanged and removes the handler on unsubscribe', () => {
+    const handlers: (() => void)[] = [];
+    const addHandlerAsync = vi.fn(
+      (_eventType: string, handler: () => void, cb?: (r: { status: string }) => void) => {
+        handlers.push(handler);
+        cb?.({ status: 'succeeded' });
+      },
+    );
+    const removeHandlerAsync = vi.fn();
+
+    globals.Office = {
+      EventType: { DocumentSelectionChanged: 'documentSelectionChanged' },
+      AsyncResultStatus: { Succeeded: 'succeeded', Failed: 'failed' },
+      context: {
+        requirements: { isSetSupported: () => true },
+        document: { addHandlerAsync, removeHandlerAsync },
+      },
+    };
+
+    const listener = vi.fn();
+    const unsubscribe = service().onSelectionChanged(listener);
+    expect(addHandlerAsync).toHaveBeenCalledTimes(1);
+    expect(addHandlerAsync.mock.calls[0]?.[0]).toBe('documentSelectionChanged');
+
+    handlers[0]?.();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    expect(removeHandlerAsync).toHaveBeenCalledTimes(1);
+    expect(removeHandlerAsync.mock.calls[0]?.[0]).toBe('documentSelectionChanged');
+
+    // Firing after unsubscribe is ignored even before Office finishes removal.
+    handlers[0]?.();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // No-op outside Word.
+    const browser = new WordOfficeService({
+      available: false,
+      host: 'unknown',
+      platform: 'unknown',
+    });
+    const browserUnsub = browser.onSelectionChanged(listener);
+    browserUnsub();
+    expect(addHandlerAsync).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('splitBase64Image', () => {
   it('accepts a bare base64 payload', () => {
     // Word documents `getBase64ImageSrc()` as returning "the base64 encoded
@@ -333,5 +502,22 @@ describe('splitBase64Image', () => {
 
   it('trims surrounding whitespace', () => {
     expect(splitBase64Image('  AAAB\n').dataBase64).toBe('AAAB');
+  });
+
+  it('sniffs bare base64 magic prefixes for SVG and TIFF before defaulting to image/png', () => {
+    const svgTag = btoa('<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const xmlSvg = btoa('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>');
+    expect(splitBase64Image(svgTag)).toEqual({ mediaType: 'image/svg+xml', dataBase64: svgTag });
+    expect(splitBase64Image(xmlSvg)).toEqual({ mediaType: 'image/svg+xml', dataBase64: xmlSvg });
+
+    // Little-endian (II*\0 -> SUkqAA==) and big-endian (MM\0* -> TU0AKg==) TIFF headers.
+    expect(splitBase64Image('SUkqAA==')).toEqual({
+      mediaType: 'image/tiff',
+      dataBase64: 'SUkqAA==',
+    });
+    expect(splitBase64Image('TU0AKg==')).toEqual({
+      mediaType: 'image/tiff',
+      dataBase64: 'TU0AKg==',
+    });
   });
 });

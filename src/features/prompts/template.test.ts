@@ -1,5 +1,6 @@
 import type { PromptTemplate } from '../../types/domain';
 import { OfficeError } from '../../types/errors';
+import { stripWordControlChars } from '../../utils/wordText';
 import {
   applyTemplate,
   assertRequiredContext,
@@ -136,11 +137,49 @@ describe('assertRequiredContext', () => {
       assertRequiredContext(['input'], {});
     }).not.toThrow();
   });
+
+  it('satisfies selection when hasImages is true even if selection text is empty or U+0001', () => {
+    expect(() => {
+      assertRequiredContext(
+        ['selection', 'input'],
+        { selection: '', input: 'explain' },
+        {
+          hasImages: true,
+        },
+      );
+    }).not.toThrow();
+    expect(() => {
+      assertRequiredContext(['selection'], { selection: '\u0001' }, { hasImages: true });
+    }).not.toThrow();
+    // Paragraph/document requirements still require text even when an image is attached.
+    expect(() => {
+      assertRequiredContext(['paragraph'], { paragraph: '' }, { hasImages: true });
+    }).toThrow(OfficeError);
+  });
+
+  it('treats Word inline-object control codes as empty when no image is staged', () => {
+    expect(() => {
+      assertRequiredContext(['selection'], { selection: '\u0001\u0007\u0013\u0014\u0015   ' });
+    }).toThrow('Select some text or a figure first — this prompt uses the selection.');
+  });
+});
+
+describe('stripWordControlChars', () => {
+  it('removes Word inline-graphic, cell, and field codes while preserving tabs and newlines', () => {
+    expect(stripWordControlChars('\u0001Fig\t1\nCaption\r\n\u0007\u0013REF\u00141\u0015')).toBe(
+      'Fig\t1\nCaption\r\nREF1',
+    );
+    expect(stripWordControlChars('\u0001')).toBe('');
+  });
 });
 
 describe('requirementError', () => {
   it('maps each document var to its kind and message', () => {
-    expect(requirementError('selection').kind).toBe('no-selection');
+    const selectionErr = requirementError('selection');
+    expect(selectionErr.kind).toBe('no-selection');
+    expect(selectionErr.message).toBe(
+      'Select some text or a figure first — this prompt uses the selection.',
+    );
     expect(requirementError('paragraph').kind).toBe('no-selection');
     expect(requirementError('document').kind).toBe('no-document');
   });

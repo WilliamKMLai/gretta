@@ -152,4 +152,33 @@ describe('MockOfficeService', () => {
     mock.setSelection(0, 5);
     expect(events.length).toBe(4);
   });
+
+  it('supports onSelectionChanged, Word control-char stripping, and floating-only figures', async () => {
+    const mock = makeMock({ initialText: '\u0001' });
+    mock.setSelection(0, 1);
+    await expect(mock.getSelection()).resolves.toEqual({ text: '', isEmpty: true });
+
+    let fired = 0;
+    const unsubscribe = mock.onSelectionChanged(() => {
+      fired += 1;
+    });
+
+    mock.setSelectedImages(
+      {
+        images: [{ name: '/word/media/anchor.png', mediaType: 'image/png', dataBase64: 'QU5D' }],
+        undecodable: [],
+      },
+      { floatingOnly: true },
+    );
+    expect(fired).toBe(1);
+    await expect(mock.getSelectedInlinePictures()).resolves.toEqual([]);
+    await expect(mock.getSelectedImages()).resolves.toEqual({
+      images: [{ name: '/word/media/anchor.png', mediaType: 'image/png', dataBase64: 'QU5D' }],
+      undecodable: [],
+    });
+
+    unsubscribe();
+    mock.setSelection(0, 0);
+    expect(fired).toBe(1);
+  });
 });

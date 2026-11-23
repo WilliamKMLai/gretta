@@ -1,11 +1,11 @@
 /**
- * The one way an image gets staged (ADR-034).
+ * The one way an image gets staged (ADR-034 / ADR-035).
  *
- * Four doors — attach, paste, drop, and (later) the Word document — but one
- * path behind them. Each door only has to produce `File`/`Blob` objects; the
- * ceiling, the downscale, the re-encode, and the error reporting all happen
- * here. Duplicating that per door is how one of them ends up quietly skipping
- * the size cap.
+ * Four doors — attach, paste, drop, and the Word document — but one path behind
+ * them. Each door only has to produce `File`/`Blob` objects; the ceiling, the
+ * downscale, the re-encode, and the error reporting all happen here.
+ * Duplicating that per door is how one of them ends up quietly skipping the
+ * size cap.
  *
  * Rejections are reported per batch rather than per file: dropping a folder of
  * twelve PDFs onto the prompt box should say one thing, not twelve.
@@ -13,9 +13,25 @@
 import { useCallback, useState } from 'react';
 import { useAppToasts } from '../../components/toaster';
 import { getServices } from '../../app/services';
-import { describeUndecodable } from '../../services/office';
+import {
+  describeUndecodable,
+  type DocumentImage,
+  type SelectedImages,
+} from '../../services/office';
+import { stripWordControlChars } from '../../utils/wordText';
 import { MAX_ATTACHMENTS, useAttachmentsStore } from './attachments.store';
 import { base64ToBlob, prepareImage, type PreparedImage } from './images';
+
+/**
+ * Maximum selection text length for which the automatic `Context: Selection`
+ * path falls back to `office.getSelectedImages()` (OOXML) when
+ * `getSelectedInlinePictures()` finds nothing. Above this threshold a selection
+ * is multi-page prose rather than a figure/caption, so skipping OOXML avoids
+ * moving a whole-document XML package across the Office bridge (ADR-035).
+ */
+export const MAX_SELECTION_OOXML_CHARS = 4_000;
+
+export type SelectionFigureOutcome = 'attached' | 'undecodable' | 'none';
 
 export interface UseImageAttachResult {
   /** Stages image files, reporting anything refused. Ignores non-images. */
@@ -25,16 +41,136 @@ export interface UseImageAttachResult {
   /** Stages the picture(s) in the Word selection (ADR-035). */
   attachFromDocument: () => Promise<void>;
   /**
-   * Cheap, silent variant for the automatic path: stages any inline pictures
-   * in the selection and says nothing when there are none.
+   * Automatic path for `Context: Selection`: tries cheap inline pictures first,
+   * falls back to bounded OOXML (`<= 4,000` chars) for floating/wrapped
+   * figures, and surfaces the metafile workaround toast when a figure-only
+   * selection holds an undecodable EMF/WMF chart.
    */
-  attachSelectionFigures: () => Promise<void>;
+  attachSelectionFigures: () => Promise<SelectionFigureOutcome>;
   /** True while decoding — the affordance shows a spinner rather than freezing. */
   isPreparing: boolean;
 }
 
 function imageFilesOf(data: DataTransfer): File[] {
   return Array.from(data.files).filter((file) => file.type.startsWith('image/'));
+}
+
+function displayFigureName(rawName: string, index: number): string {
+  const trimmed = rawName.trim();
+  if (trimmed === '' || trimmed.startsWith('/')) {
+    return `Figure ${String(index + 1)}`;
+  }
+  return trimmed;
+}
+
+export type SelectionFigureScan =
+  | { kind: 'cancelled' }
+  | { kind: 'error' }
+  | {
+      kind: 'ok';
+      prepared: PreparedImage[];
+      undecodable: string[];
+      selectionTextEmpty: boolean;
+    };
+
+async function decodeSelectionImages(
+  images: readonly DocumentImage[],
+  isCancelled?: () => boolean,
+): Promise<PreparedImage[] | null> {
+  const prepared: PreparedImage[] = [];
+  for (const [index, image] of images.entries()) {
+    if (isCancelled?.() === true) return null;
+    const blob = base64ToBlob(image.dataBase64, image.mediaType);
+    if (blob === null) continue;
+    const result = await prepareImage(blob, displayFigureName(image.name, index));
+    if (isCancelled?.() === true) return null;
+    if (result.ok) {
+      prepared.push({ ...result.image, source: 'selection' });
+    }
+  }
+  return prepared;
+}
+
+/**
+ * Shared selection-figure reader used by both live `useSelectionFigures` and
+ * explicit `attachSelectionFigures` on Generate/Refine:
+ *  1. Fast path: `office.getSelectedInlinePictures()` (`Word.run`).
+ *  2. Bounded fallback: when inline pictures are empty and selection text is
+ *     `<= 4,000` characters, `office.getSelectedImages()` (OOXML) catches
+ *     floating/wrapped `<wp:anchor>` figures, canvases, and object selections.
+ */
+export async function scanSelectionFigures(
+  isCancelled?: () => boolean,
+): Promise<SelectionFigureScan> {
+  const office = getServices().office;
+
+  let inline: DocumentImage[];
+  let inlineFailed = false;
+  try {
+    inline = await office.getSelectedInlinePictures();
+  } catch {
+    inline = [];
+    inlineFailed = true;
+  }
+  if (isCancelled?.() === true) return { kind: 'cancelled' };
+
+  if (inline.length > 0) {
+    const prepared = await decodeSelectionImages(inline, isCancelled);
+    if (prepared === null) return { kind: 'cancelled' };
+    if (prepared.length > 0) {
+      return {
+        kind: 'ok',
+        prepared,
+        undecodable: [],
+        selectionTextEmpty: false,
+      };
+    }
+    // Inline picture bytes failed to decode (e.g. an inline WMF/EMF chart or
+    // inline SVG whose raster fallback lives in OOXML) — fall through to the
+    // bounded OOXML scan below.
+  }
+
+  let selectionText: string;
+  try {
+    selectionText = stripWordControlChars((await office.getSelection()).text);
+  } catch {
+    selectionText = '';
+  }
+  if (isCancelled?.() === true) return { kind: 'cancelled' };
+
+  const selectionTextEmpty = selectionText.trim() === '';
+  if (selectionText.length > MAX_SELECTION_OOXML_CHARS) {
+    return {
+      kind: 'ok',
+      prepared: [],
+      undecodable: [],
+      selectionTextEmpty: false,
+    };
+  }
+
+  if (typeof office.getSelectedImages !== 'function') {
+    return inlineFailed
+      ? { kind: 'error' }
+      : { kind: 'ok', prepared: [], undecodable: [], selectionTextEmpty };
+  }
+
+  let selected: SelectedImages;
+  try {
+    selected = await office.getSelectedImages();
+  } catch {
+    return { kind: 'error' };
+  }
+  if (isCancelled?.() === true) return { kind: 'cancelled' };
+
+  const prepared = await decodeSelectionImages(selected.images, isCancelled);
+  if (prepared === null) return { kind: 'cancelled' };
+
+  return {
+    kind: 'ok',
+    prepared,
+    undecodable: selected.undecodable,
+    selectionTextEmpty,
+  };
 }
 
 export function useImageAttach(): UseImageAttachResult {
@@ -52,7 +188,7 @@ export function useImageAttach(): UseImageAttachResult {
         const failures: string[] = [];
         for (const file of list) {
           const result = await prepareImage(file, file.name);
-          if (result.ok) prepared.push(result.image);
+          if (result.ok) prepared.push({ ...result.image, source: 'user' });
           else failures.push(result.reason);
         }
 
@@ -110,7 +246,7 @@ export function useImageAttach(): UseImageAttachResult {
         const blob = base64ToBlob(image.dataBase64, image.mediaType);
         if (blob === null) continue;
         const result = await prepareImage(blob, `Figure ${String(index + 1)}`);
-        if (result.ok) prepared.push(result.image);
+        if (result.ok) prepared.push({ ...result.image, source: 'user' });
       }
       if (prepared.length === 0) {
         toasts.error('That figure could not be read.');
@@ -130,37 +266,28 @@ export function useImageAttach(): UseImageAttachResult {
   }, [toasts]);
 
   /*
-   * The automatic path (ADR-035 amendment).
+   * The automatic path (ADR-035 amendments).
    *
-   * Runs on Generate when the context chip is "Selection" — the user has
-   * already said the selection is what they are pointing at, and a figure
-   * inside it is part of that. Uses the cheap inline-picture read, never the
-   * OOXML package, because this fires on every such run and the overwhelming
-   * majority of selections contain no picture at all.
-   *
-   * Silent throughout, including on failure. This is a bonus on top of a
-   * generation the user asked for; interrupting it with an error about a
-   * figure they may not have known was in range would be worse than the
-   * text-only answer they are about to get anyway.
+   * Runs on Generate/Refine when the context chip is "Selection": tries cheap
+   * inline pictures first and falls back to OOXML only for bounded selections
+   * (`<= 4,000` chars) so floating/wrapped figures work without penalising
+   * whole-document prose selections. When the user selected ONLY an undecodable
+   * EMF/WMF figure, explains the paste workaround instead of failing with a
+   * misleading "Select some text" error.
    */
-  const attachSelectionFigures = useCallback(async (): Promise<void> => {
-    let found;
-    try {
-      found = await getServices().office.getSelectedInlinePictures();
-    } catch {
-      return;
-    }
-    if (found.length === 0) return;
+  const attachSelectionFigures = useCallback(async (): Promise<SelectionFigureOutcome> => {
+    const scan = await scanSelectionFigures();
+    if (scan.kind !== 'ok') return 'none';
 
-    const prepared: PreparedImage[] = [];
-    for (const image of found) {
-      const blob = base64ToBlob(image.dataBase64, image.mediaType);
-      if (blob === null) continue;
-      const result = await prepareImage(blob, image.name);
-      if (result.ok) prepared.push(result.image);
+    useAttachmentsStore.getState().setSelectionImages(scan.prepared);
+
+    if (scan.selectionTextEmpty && scan.prepared.length === 0 && scan.undecodable.length > 0) {
+      toasts.info(describeUndecodable(scan.undecodable));
+      return 'undecodable';
     }
-    if (prepared.length > 0) useAttachmentsStore.getState().add(prepared);
-  }, []);
+
+    return scan.prepared.length > 0 ? 'attached' : 'none';
+  }, [toasts]);
 
   return { attach, attachFromTransfer, attachFromDocument, attachSelectionFigures, isPreparing };
 }

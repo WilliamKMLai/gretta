@@ -7,6 +7,7 @@
  * always *reject* (never throw synchronously) — exactly like `Word.run`.
  */
 import { OfficeError } from '../../types/errors';
+import { stripWordControlChars } from '../../utils/wordText';
 import type {
   HighlightColor,
   HostInfo,
@@ -39,6 +40,12 @@ export interface MockOfficeOptions {
    * which is the truth for a document modelled as a string.
    */
   selectedImages?: SelectedImages;
+  /**
+   * Optional override for `getSelectedInlinePictures` (e.g. `[]` to model a
+   * floating `<wp:anchor>` figure reachable only via OOXML). When omitted,
+   * mirrors `selectedImages.images`.
+   */
+  inlinePictures?: DocumentImage[] | undefined;
 }
 
 export interface MockComment {
@@ -85,6 +92,7 @@ export class MockOfficeService implements OfficeService {
   private readonly highlights: MockHighlight[] = [];
   private readonly trackedChanges: MockTrackedChange[] = [];
   private selectedImages: SelectedImages;
+  private inlinePicturesOverride: DocumentImage[] | null;
   private pendingFailure: OfficeError | null = null;
   private readonly listeners = new Set<() => void>();
 
@@ -97,6 +105,8 @@ export class MockOfficeService implements OfficeService {
     };
     this.supportedSets = options.supportedSets ?? { WordApi: '1.4' };
     this.selectedImages = options.selectedImages ?? { images: [], undecodable: [] };
+    this.inlinePicturesOverride =
+      options.inlinePictures === undefined ? null : [...options.inlinePictures];
     const selection = options.selection ?? { start: 0, end: 0 };
     this.selStart = this.clamp(selection.start);
     this.selEnd = this.clamp(Math.max(selection.start, selection.end));
@@ -131,8 +141,12 @@ export class MockOfficeService implements OfficeService {
   }
 
   getSelection(): Promise<SelectionInfo> {
-    const text = this.selectionText();
+    const text = stripWordControlChars(this.selectionText());
     return this.takeFailure() ?? Promise.resolve({ text, isEmpty: text.trim().length === 0 });
+  }
+
+  onSelectionChanged(listener: () => void): () => void {
+    return this.subscribe(listener);
   }
 
   /**
@@ -145,16 +159,29 @@ export class MockOfficeService implements OfficeService {
    * Seed `selectedImages` to exercise the other branches.
    */
   getSelectedImages(): Promise<SelectedImages> {
-    return this.takeFailure() ?? Promise.resolve(this.selectedImages);
+    const failure = this.takeFailure();
+    if (failure) return failure;
+    if (
+      this.selectedImages.images.length === 0 &&
+      this.selectedImages.undecodable.length === 0 &&
+      this.inlinePicturesOverride !== null &&
+      this.inlinePicturesOverride.length > 0
+    ) {
+      return Promise.resolve({ images: [...this.inlinePicturesOverride], undecodable: [] });
+    }
+    return Promise.resolve(this.selectedImages);
   }
 
   /**
    * The cheap read's stand-in. Answers with the seeded decodable images, since
-   * the mock has no inline/floating distinction to model — a test seeding
-   * pictures wants them found by whichever path it exercises.
+   * the mock has no inline/floating distinction to model unless `inlinePictures`
+   * was overridden explicitly to simulate a floating (`<wp:anchor>`) figure.
    */
   getSelectedInlinePictures(): Promise<DocumentImage[]> {
-    return this.takeFailure() ?? Promise.resolve(this.selectedImages.images);
+    return (
+      this.takeFailure() ??
+      Promise.resolve(this.inlinePicturesOverride ?? this.selectedImages.images)
+    );
   }
 
   /** Paragraphs the selection touches, joined with "\n" — mirrors the real service. */
@@ -295,11 +322,12 @@ export class MockOfficeService implements OfficeService {
     this.notify();
   }
 
-  setSelectedImages(images: SelectedImages): void {
+  setSelectedImages(images: SelectedImages, options?: { floatingOnly?: boolean }): void {
     this.selectedImages = {
       images: [...images.images],
       undecodable: [...images.undecodable],
     };
+    this.inlinePicturesOverride = options?.floatingOnly === true ? [] : null;
     this.notify();
   }
 

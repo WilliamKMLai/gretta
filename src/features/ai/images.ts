@@ -38,6 +38,12 @@ export interface PreparedImage {
   height: number;
   /** Rendered size in bytes, for the "too large" readout. */
   bytes: number;
+  /**
+   * How the image entered the attachment strip: `'selection'` when auto-staged
+   * from `Context: Selection`, `'user'` (default) for uploads, pastes, drops,
+   * and explicit `DocumentFigureButton` clicks.
+   */
+  source?: 'user' | 'selection' | undefined;
 }
 
 export type PrepareImageResult = { ok: true; image: PreparedImage } | { ok: false; reason: string };
@@ -86,6 +92,68 @@ export function stripDataUrlPrefix(value: string): string {
   return value.startsWith('data:') && comma !== -1 ? value.slice(comma + 1) : value;
 }
 
+function encodeToPng(
+  source: CanvasImageSource,
+  sourceWidth: number,
+  sourceHeight: number,
+  name: string,
+): PrepareImageResult {
+  const { width, height } = scaleToFit(sourceWidth, sourceHeight);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  if (context === null) return { ok: false, reason: 'This browser could not process the image.' };
+  context.drawImage(source, 0, 0, width, height);
+
+  const dataUrl = canvas.toDataURL('image/png');
+  const dataBase64 = stripDataUrlPrefix(dataUrl);
+  if (dataBase64 === '') return { ok: false, reason: `${name} could not be encoded.` };
+
+  return {
+    ok: true,
+    image: {
+      id: `${String(Date.now())}-${Math.random().toString(36).slice(2, 8)}`,
+      name,
+      dataBase64,
+      width,
+      height,
+      // base64 is 4 characters per 3 bytes; close enough for a size readout.
+      bytes: Math.floor((dataBase64.length * 3) / 4),
+    },
+  };
+}
+
+/**
+ * Safari / macOS WKWebView fallback when `createImageBitmap` rejects valid
+ * `image/svg+xml` or `image/tiff` blobs that `<img>` can still rasterise.
+ */
+async function prepareViaImageElement(file: Blob, name: string): Promise<PrepareImageResult> {
+  if (typeof URL.createObjectURL !== 'function' || typeof Image === 'undefined') {
+    return { ok: false, reason: `${name} could not be read as an image.` };
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => {
+        resolve(element);
+      };
+      element.onerror = () => {
+        reject(new Error('Image element decode failed'));
+      };
+      element.src = objectUrl;
+    });
+    const rawWidth = img.naturalWidth || img.width || 800;
+    const rawHeight = img.naturalHeight || img.height || 800;
+    return encodeToPng(img, rawWidth, rawHeight, name);
+  } catch {
+    return { ok: false, reason: `${name} could not be read as an image.` };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 /**
  * Decodes, downscales, and re-encodes one image.
  *
@@ -101,39 +169,22 @@ export async function prepareImage(file: Blob, name: string): Promise<PrepareIma
     return { ok: false, reason: `${name} is not an image.` };
   }
 
-  let bitmap: ImageBitmap;
-  try {
-    bitmap = await createImageBitmap(file);
-  } catch {
-    return { ok: false, reason: `${name} could not be read as an image.` };
+  let bitmap: ImageBitmap | null = null;
+  if (typeof createImageBitmap === 'function') {
+    try {
+      bitmap = await createImageBitmap(file);
+    } catch {
+      bitmap = null;
+    }
   }
 
-  try {
-    const { width, height } = scaleToFit(bitmap.width, bitmap.height);
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext('2d');
-    if (context === null) return { ok: false, reason: 'This browser could not process the image.' };
-    context.drawImage(bitmap, 0, 0, width, height);
-
-    const dataUrl = canvas.toDataURL('image/png');
-    const dataBase64 = stripDataUrlPrefix(dataUrl);
-    if (dataBase64 === '') return { ok: false, reason: `${name} could not be encoded.` };
-
-    return {
-      ok: true,
-      image: {
-        id: `${String(Date.now())}-${Math.random().toString(36).slice(2, 8)}`,
-        name,
-        dataBase64,
-        width,
-        height,
-        // base64 is 4 characters per 3 bytes; close enough for a size readout.
-        bytes: Math.floor((dataBase64.length * 3) / 4),
-      },
-    };
-  } finally {
-    bitmap.close();
+  if (bitmap !== null) {
+    try {
+      return encodeToPng(bitmap, bitmap.width, bitmap.height, name);
+    } finally {
+      bitmap.close();
+    }
   }
+
+  return prepareViaImageElement(file, name);
 }

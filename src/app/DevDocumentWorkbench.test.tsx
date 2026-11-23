@@ -100,4 +100,25 @@ describe('DevDocumentWorkbench', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Word host available' }));
     expect(screen.getByText(/running in word/i)).toBeInTheDocument();
   });
+
+  it('collapses selection on figure presets and clears figures when selecting prose', async () => {
+    const user = userEvent.setup();
+    const mock = new MockOfficeService({ initialText: 'Alpha beta gamma.' });
+    render(<DevDocumentWorkbench mock={mock} defaultOpen />);
+
+    await user.click(screen.getByRole('button', { name: 'Seed PNG figure' }));
+    expect((await mock.getSelectedImages()).images).toHaveLength(1);
+    expect(await mock.getSelection()).toEqual({ text: '', isEmpty: true });
+
+    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Mock document' });
+    textarea.focus();
+    textarea.setSelectionRange(0, 5);
+    fireEvent.select(textarea);
+    expect((await mock.getSelectedImages()).images).toEqual([]);
+    expect(await mock.getSelection()).toEqual({ text: 'Alpha', isEmpty: false });
+
+    await user.click(screen.getByRole('button', { name: 'Seed PNG figure' }));
+    expect((await mock.getSelectedImages()).images).toHaveLength(1);
+    expect(await mock.getSelection()).toEqual({ text: '', isEmpty: true });
+  });
 });

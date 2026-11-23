@@ -160,6 +160,7 @@ export function DevDocumentWorkbench({
   );
   const [state, setState] = useState<MockOfficeState>(() => mock.getState());
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const suppressUnfocusedSelectRef = useRef(false);
 
   useEffect(() => {
     setState(mock.getState());
@@ -172,14 +173,26 @@ export function DevDocumentWorkbench({
     const el = textareaRef.current;
     if (el === null) return;
     if (el.selectionStart !== state.selection.start || el.selectionEnd !== state.selection.end) {
+      suppressUnfocusedSelectRef.current = true;
       el.setSelectionRange(state.selection.start, state.selection.end);
     }
   }, [open, state.text, state.selection.start, state.selection.end]);
 
   const syncSelectionFromTextarea = useCallback(
     (el: HTMLTextAreaElement): void => {
-      const current = mock.getState().selection;
+      if (suppressUnfocusedSelectRef.current && document.activeElement !== el) {
+        return;
+      }
+      const snapshot = mock.getState();
+      const current = snapshot.selection;
       if (current.start !== el.selectionStart || current.end !== el.selectionEnd) {
+        if (
+          el.selectionStart !== el.selectionEnd &&
+          (snapshot.selectedImages.images.length > 0 ||
+            snapshot.selectedImages.undecodable.length > 0)
+        ) {
+          mock.setSelectedImages({ images: [], undecodable: [] });
+        }
         mock.setSelection(el.selectionStart, el.selectionEnd);
       }
     },
@@ -248,8 +261,12 @@ export function DevDocumentWorkbench({
           type="button"
           style={styles.button}
           onClick={() => {
+            suppressUnfocusedSelectRef.current = false;
+            mock.setSelectedImages({ images: [], undecodable: [] });
             mock.setText(SCIENTIFIC_ABSTRACT_PRESET);
             mock.selectText(SCIENTIFIC_ABSTRACT_SELECTION);
+            const { start, end } = mock.getState().selection;
+            textareaRef.current?.setSelectionRange(start, end);
             textareaRef.current?.focus();
           }}
         >
@@ -259,6 +276,10 @@ export function DevDocumentWorkbench({
           type="button"
           style={styles.button}
           onClick={() => {
+            suppressUnfocusedSelectRef.current = true;
+            const { start } = mock.getState().selection;
+            textareaRef.current?.setSelectionRange(start, start);
+            mock.setSelection(start, start);
             mock.setSelectedImages({
               images: [
                 {
@@ -278,6 +299,10 @@ export function DevDocumentWorkbench({
           type="button"
           style={styles.button}
           onClick={() => {
+            suppressUnfocusedSelectRef.current = true;
+            const { start } = mock.getState().selection;
+            textareaRef.current?.setSelectionRange(start, start);
+            mock.setSelection(start, start);
             mock.setSelectedImages({
               images: [],
               undecodable: ['image/x-wmf'],
@@ -327,7 +352,11 @@ export function DevDocumentWorkbench({
         aria-label="Mock document"
         style={styles.textarea}
         value={state.text}
+        onFocus={() => {
+          suppressUnfocusedSelectRef.current = false;
+        }}
         onChange={(event) => {
+          suppressUnfocusedSelectRef.current = false;
           const el = event.currentTarget;
           mock.setText(el.value, { start: el.selectionStart, end: el.selectionEnd });
         }}

@@ -9,6 +9,7 @@
  */
 import type { ContextSource, PromptContextVar, PromptTemplate } from '../../types/domain';
 import { OfficeError } from '../../types/errors';
+import { stripWordControlChars } from '../../utils/wordText';
 
 /** Every placeholder name templates may reference. */
 export const KNOWN_VARS: readonly PromptContextVar[] = [
@@ -92,7 +93,7 @@ export function requirementError(variable: Exclude<PromptContextVar, 'input'>): 
     case 'selection':
       return new OfficeError(
         'no-selection',
-        'Select some text first — this prompt uses the selection.',
+        'Select some text or a figure first — this prompt uses the selection.',
       );
     case 'paragraph':
       return new OfficeError('no-selection', 'Place the cursor in a paragraph with text first.');
@@ -101,15 +102,27 @@ export function requirementError(variable: Exclude<PromptContextVar, 'input'>): 
   }
 }
 
+export interface RequiredContextOptions {
+  /** True when at least one image is staged for the run (satisfies `selection`). */
+  hasImages?: boolean | undefined;
+}
+
 /**
  * Throws the first unmet requirement as a typed `OfficeError` (§11.1: checked
  * BEFORE the machine starts, so the stream store never sees a doomed request).
  * `input` is excluded — an empty prompt box is UI-level feedback, not an
  * Office error — and callers gate it separately.
  */
-export function assertRequiredContext(required: PromptContextVar[], vars: PromptVars): void {
+export function assertRequiredContext(
+  required: PromptContextVar[],
+  vars: PromptVars,
+  options?: RequiredContextOptions,
+): void {
   for (const variable of required) {
     if (variable === 'input') continue;
-    if ((vars[variable] ?? '').trim() === '') throw requirementError(variable);
+    if (variable === 'selection' && options?.hasImages === true) continue;
+    if (stripWordControlChars(vars[variable] ?? '').trim() === '') {
+      throw requirementError(variable);
+    }
   }
 }

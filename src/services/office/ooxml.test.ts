@@ -106,6 +106,47 @@ ${pkg(imagePart('/word/media/i.png', 'image/png', PNG_B64))}`;
     const scan = imagesFromOoxml(bomb);
     expect(scan.images[0]?.dataBase64).toBe(PNG_B64);
   });
+
+  it('accepts macOS Word TIFF media parts (image/tiff, image/tif, image/x-tiff)', () => {
+    const scan = imagesFromOoxml(
+      pkg(
+        imagePart('/word/media/image1.tiff', 'image/tiff', PNG_B64) +
+          imagePart('/word/media/image2.tif', 'image/tif', PNG_B64) +
+          imagePart('/word/media/image3.tiff', 'image/x-tiff', PNG_B64),
+      ),
+    );
+    expect(scan.images.map((i) => i.mediaType)).toEqual([
+      'image/tiff',
+      'image/tif',
+      'image/x-tiff',
+    ]);
+    expect(scan.undecodable).toEqual([]);
+  });
+
+  it('includes standalone image/svg+xml when no raster twin exists in the package', () => {
+    const svgB64 = btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>');
+    const scan = imagesFromOoxml(
+      pkg(documentPart + imagePart('/word/media/image1.svg', 'image/svg+xml', svgB64)),
+    );
+    expect(scan.images).toEqual([
+      { name: '/word/media/image1.svg', mediaType: 'image/svg+xml', dataBase64: svgB64 },
+    ]);
+    expect(scan.undecodable).toEqual([]);
+  });
+
+  it('deduplicates dual PNG + SVG Office 365 packages by keeping only the raster part', () => {
+    const svgB64 = btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>');
+    const scan = imagesFromOoxml(
+      pkg(
+        imagePart('/word/media/image1.png', 'image/png', PNG_B64) +
+          imagePart('/word/media/image2.svg', 'image/svg+xml', svgB64),
+      ),
+    );
+    expect(scan.images).toHaveLength(1);
+    expect(scan.images[0]?.mediaType).toBe('image/png');
+    expect(scan.images[0]?.name).toBe('/word/media/image1.png');
+    expect(scan.undecodable).toEqual([]);
+  });
 });
 
 describe('isMetafile', () => {

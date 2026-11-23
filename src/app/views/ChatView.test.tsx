@@ -3,6 +3,7 @@ import { FluentProvider, Toaster, webLightTheme } from '@fluentui/react-componen
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
+import { vi } from 'vitest';
 import { APP_TOASTER_ID } from '../../components/toaster';
 import { abortActiveGeneration, useAttachmentsStore, useStreamStore } from '../../features/ai';
 import { useHistoryStore } from '../../features/history';
@@ -226,5 +227,71 @@ describe('ChatView', () => {
     await user.click(kbButton);
     await user.click(await screen.findByRole('menuitem', { name: 'Manage…' }));
     expect(useUiStore.getState().view).toBe('knowledge-base');
+  });
+
+  it('surfaces vision.reason instead of "Select some text" when generating on a figure-only selection with a text-only model', async () => {
+    const user = userEvent.setup();
+    const requests: ChatRequest[] = [];
+    const pngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(() => Promise.resolve({ width: 32, height: 32, close: vi.fn() })),
+    );
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const urlSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue(`data:image/png;base64,${pngBase64}`);
+
+    try {
+      const mockOffice = new MockOfficeService({ initialText: '' });
+      mockOffice.setSelectedImages({
+        images: [{ name: 'Figure 1', mediaType: 'image/png', dataBase64: pngBase64 }],
+        undecodable: [],
+      });
+      setServices({ ollama: makeChatClient(requests), office: mockOffice });
+      useUiStore.getState().setContextSource('selection');
+
+      renderChatView();
+
+      // Wait for useVisionModel (/api/show -> ['completion']) and live figure staging.
+      expect(await screen.findByRole('img', { name: 'Figure 1' })).toBeInTheDocument();
+      const warningText =
+        "Ollama reports that llama3.1:8b can't read images. Pick a vision model in Settings to send this.";
+      expect(await screen.findByText(warningText)).toBeInTheDocument();
+
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Explain this plot');
+      await user.click(screen.getByRole('button', { name: 'Generate' }));
+
+      expect(requests).toHaveLength(0);
+      expect(screen.queryByText(/Select some text/i)).not.toBeInTheDocument();
+      expect(screen.getAllByText(warningText).length).toBeGreaterThanOrEqual(2);
+    } finally {
+      ctxSpy.mockRestore();
+      urlSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('surfaces the WMF metafile paste workaround without a second empty-selection error on figure-only chart selections', async () => {
+    const user = userEvent.setup();
+    const requests: ChatRequest[] = [];
+    const mockOffice = new MockOfficeService({ initialText: '' });
+    mockOffice.setSelectedImages({ images: [], undecodable: ['image/x-wmf'] });
+    setServices({ ollama: makeChatClient(requests), office: mockOffice });
+    useUiStore.getState().setContextSource('selection');
+
+    renderChatView();
+    await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Explain this chart');
+    await user.click(screen.getByRole('button', { name: 'Generate' }));
+
+    expect(
+      await screen.findByText(/Windows metafile.*paste it into the prompt box/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Select some text/i)).not.toBeInTheDocument();
+    expect(requests).toHaveLength(0);
   });
 });
