@@ -40,6 +40,12 @@ export interface GenerationInput {
    * whether retrieved figures are worth fetching at all.
    */
   visionModel?: string | null;
+  /**
+   * True when a `Context: Selection` free-prompt run omitted a selected figure
+   * because no vision-capable model was available; suppresses an empty
+   * `--- selection ---` block while allowing the typed prompt to proceed.
+   */
+  hasSkippedSelectionImage?: boolean;
 }
 
 /**
@@ -131,7 +137,10 @@ function buildMessages(
   const parts = [input.draft.trim()];
   if (input.contextSource !== 'none') {
     const contextText = (vars[input.contextSource] ?? '').trim();
-    if (contextText !== '' || (input.images?.length ?? 0) === 0) {
+    if (
+      contextText !== '' ||
+      ((input.images?.length ?? 0) === 0 && input.hasSkippedSelectionImage !== true)
+    ) {
       parts.push(`--- ${input.contextSource} ---`, contextText);
     }
   }

@@ -105,6 +105,13 @@ export function requirementError(variable: Exclude<PromptContextVar, 'input'>): 
 export interface RequiredContextOptions {
   /** True when at least one image is staged for the run (satisfies `selection`). */
   hasImages?: boolean | undefined;
+  /**
+   * True when a free-prompt run with `Context: Selection` omitted a selected
+   * figure because the active model cannot read images — avoids raising a
+   * misleading "Select some text or a figure first" error when the user typed
+   * a prompt to answer from text only.
+   */
+  hasSkippedSelectionImage?: boolean | undefined;
 }
 
 /**
@@ -120,7 +127,12 @@ export function assertRequiredContext(
 ): void {
   for (const variable of required) {
     if (variable === 'input') continue;
-    if (variable === 'selection' && options?.hasImages === true) continue;
+    if (
+      variable === 'selection' &&
+      (options?.hasImages === true || options?.hasSkippedSelectionImage === true)
+    ) {
+      continue;
+    }
     if (stripWordControlChars(vars[variable] ?? '').trim() === '') {
       throw requirementError(variable);
     }

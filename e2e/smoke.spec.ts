@@ -305,3 +305,121 @@ test('registers figure-only selection live in AttachmentStrip and streams vision
   expect(chatRequests[0]?.model).toBe('qwen2.5vl:7b');
   expect(chatRequests[0]?.messages?.[0]?.images).toHaveLength(1);
 });
+
+test('does not crash or block typed prompts when selecting a figure with a non-vision model loaded', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 720 });
+
+  await page.route('https://appsforoffice.microsoft.com/**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
+  });
+
+  const chatRequests: { model?: string; messages?: { content: string; images?: string[] }[] }[] =
+    [];
+  await page.route('http://127.0.0.1:11434/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      return;
+    }
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/version') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({ version: '0.6.0' }),
+      });
+      return;
+    }
+    if (url.pathname === '/api/tags') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          models: [
+            {
+              name: 'llama3.1:8b',
+              size: 4_700_000_000,
+              modified_at: '2026-07-01T00:00:00Z',
+              details: { parameter_size: '8B', quantization_level: 'Q4_K_M' },
+            },
+          ],
+        }),
+      });
+      return;
+    }
+    if (url.pathname === '/api/show') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          details: { family: 'llama', parameter_size: '8B', format: 'gguf' },
+          capabilities: ['completion'],
+        }),
+      });
+      return;
+    }
+    if (url.pathname === '/api/chat') {
+      const payload = JSON.parse(route.request().postData() ?? '{}') as {
+        model?: string;
+        messages?: { content: string; images?: string[] }[];
+      };
+      chatRequests.push(payload);
+      if (payload.messages?.some((m) => (m.images?.length ?? 0) > 0)) {
+        await route.fulfill({
+          status: 400,
+          headers: CORS_HEADERS,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'this model does not support image input' }),
+        });
+        return;
+      }
+      const ndjson = [
+        JSON.stringify({ message: { content: 'Answered cleanly from text.' }, done: false }),
+        JSON.stringify({
+          message: { content: '' },
+          done: true,
+          total_duration: 50_000_000,
+          eval_count: 5,
+          prompt_eval_count: 16,
+          eval_duration: 40_000_000,
+        }),
+      ].join('\n');
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/x-ndjson',
+        body: `${ndjson}\n`,
+      });
+      return;
+    }
+    await route.fulfill({ status: 404, headers: CORS_HEADERS, body: '' });
+  });
+
+  await page.goto('/taskpane.html');
+
+  const modelCombo = page.getByRole('combobox', { name: 'Model' });
+  await expect(modelCombo).toBeEnabled();
+  await modelCombo.click();
+  await page.getByRole('option', { name: /llama3\.1:8b/ }).click();
+
+  await page.getByRole('button', { name: /^Context:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Selection' }).click();
+
+  await page.getByRole('button', { name: 'Seed PNG figure' }).click();
+  await expect(page.getByRole('img', { name: 'Figure 1' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Download llava:7b (~4.7 GB)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open Settings' })).toBeVisible();
+
+  await page.getByRole('textbox', { name: 'Prompt' }).fill('What should a figure legend cover?');
+  await page.getByRole('button', { name: 'Generate' }).click();
+
+  await expect(page.getByText('Answered cleanly from text.')).toBeVisible();
+  await expect(page.getByText('Generation failed')).toBeHidden();
+  expect(chatRequests).toHaveLength(1);
+  expect(chatRequests[0]?.model).toBe('llama3.1:8b');
+  expect(chatRequests[0]?.messages?.[0]?.images).toBeUndefined();
+});

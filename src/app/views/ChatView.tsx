@@ -7,6 +7,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Caption1,
   MessageBar,
@@ -24,12 +25,16 @@ import {
   GenerationControls,
   ImageAttachButton,
   ResponseView,
+  VISION_CAPABILITY,
+  describeVisionProblem,
+  findVisionFallbackCandidate,
   useAttachmentsStore,
   useGeneration,
   useImageAttach,
   useSelectionFigures,
   useStreamStore,
   useVisionModel,
+  type GenerationInput,
   type SelectionFigureOutcome,
 } from '../../features/ai';
 import { useHistoryStore } from '../../features/history';
@@ -38,7 +43,9 @@ import { KbBindingChip } from '../../features/knowledgebase';
 import { neededVars, useSelectedPrompt } from '../../features/prompts';
 import { useSettingsStore } from '../../features/settings';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
+import { ollamaKeys } from '../../hooks/useOllamaQueries';
 import type { HostInfo } from '../../services/office';
+import type { OllamaModel, OllamaModelDetails } from '../../services/ollama';
 import type { ContextSource, PromptContextVar } from '../../types/domain';
 import { usePaneLayout } from '../../hooks/usePaneLayout';
 import { markdownToPlainText } from '../../utils/markdown';
@@ -98,6 +105,7 @@ export interface ChatViewProps {
 export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
   const styles = useStyles();
   const toasts = useAppToasts();
+  const queryClient = useQueryClient();
 
   const draft = useUiStore((state) => state.draft);
   const setDraft = useUiStore((state) => state.setDraft);
@@ -147,29 +155,102 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
    */
   const vision = useVisionModel();
 
+  const fetchModelDetails = async (
+    name: string,
+    attempted: Map<string, OllamaModelDetails | null>,
+  ): Promise<OllamaModelDetails | null> => {
+    if (attempted.has(name)) return attempted.get(name) ?? null;
+    const key = ollamaKeys.model(name);
+    const cached = queryClient.getQueryData<OllamaModelDetails>(key);
+    if (cached !== undefined) {
+      attempted.set(name, cached);
+      return cached;
+    }
+    const queryState = queryClient.getQueryState(key);
+    if (queryState?.status === 'error' || (queryState?.fetchFailureCount ?? 0) > 0) {
+      attempted.set(name, null);
+      return null;
+    }
+    try {
+      const details = await queryClient.fetchQuery({
+        queryKey: key,
+        queryFn: ({ signal }) => getServices().ollama.showModel(name, signal),
+        staleTime: Infinity,
+        retry: false,
+      });
+      attempted.set(name, details);
+      return details;
+    } catch {
+      attempted.set(name, null);
+      return null;
+    }
+  };
+
   /**
-   * Reads the staged images at call time rather than render time.
-   *
-   * The automatic path (ADR-035 amendment) stages a figure moments before the
-   * request is built, so a value captured during render would miss it — the
-   * store subscription has not re-rendered yet.
+   * Resolves vision capability at click time so fast clicks never race an
+   * in-flight `/api/show` probe and never send unverified `images` to a
+   * text-only model.
    */
-  const resolveRunOptions = (): {
-    model: string;
-    images?: string[];
-    visionModel: string | null;
-  } | null => {
-    // A run with no attachments can still carry figures the knowledge base
-    // retrieves (ADR-036), so the vision model is resolved either way — but the
-    // run is only *routed* to it when there is actually something to look at.
-    const canSee = vision.supportsVision && vision.model !== null;
-    const staged = useAttachmentsStore.getState().images;
-    const sendAttached = staged.length > 0 && vision.reason === null;
-    if (!canSee && !sendAttached) return null;
+  const resolveVisionForRun = async (): Promise<{
+    model: string | null;
+    canSendImages: boolean;
+    reason: string | null;
+  }> => {
+    if (!vision.isResolving && (vision.canSendImages || vision.reason !== null)) {
+      return {
+        model: vision.model,
+        canSendImages: vision.canSendImages,
+        reason: vision.reason,
+      };
+    }
+
+    const attempted = new Map<string, OllamaModelDetails | null>();
+    if (vision.isResolving && vision.model !== null) {
+      await fetchModelDetails(vision.model, attempted);
+    }
+
+    const { defaultModel, visionModel: configuredVision } = useSettingsStore.getState();
+    const primary = configuredVision ?? defaultModel;
+    if (primary === null) {
+      return { model: null, canSendImages: false, reason: 'Pick a model first.' };
+    }
+
+    const primaryInfo = await fetchModelDetails(primary, attempted);
+    if (primaryInfo?.capabilities.includes(VISION_CAPABILITY) === true) {
+      return { model: primary, canSendImages: true, reason: null };
+    }
+
+    if (configuredVision === null && primaryInfo !== null) {
+      let installed = queryClient.getQueryData<OllamaModel[]>(ollamaKeys.models);
+      if (installed === undefined) {
+        try {
+          installed = await queryClient.fetchQuery({
+            queryKey: ollamaKeys.models,
+            queryFn: ({ signal }) => getServices().ollama.listModels(signal),
+            retry: false,
+          });
+        } catch {
+          installed = [];
+        }
+      }
+      const fallback = findVisionFallbackCandidate(installed ?? [], primary);
+      if (fallback !== null) {
+        const fallbackInfo = await fetchModelDetails(fallback, attempted);
+        if (fallbackInfo?.capabilities.includes(VISION_CAPABILITY) === true) {
+          return { model: fallback, canSendImages: true, reason: null };
+        }
+      }
+    }
+
     return {
-      model: sendAttached ? (vision.model ?? model ?? '') : (model ?? ''),
-      ...(sendAttached ? { images: staged.map((image) => image.dataBase64) } : {}),
-      visionModel: canSee ? vision.model : null,
+      model: primary,
+      canSendImages: false,
+      reason: describeVisionProblem({
+        model: primary,
+        supportsVision: false,
+        isResolving: false,
+        failed: primaryInfo === null,
+      }),
     };
   };
 
@@ -244,35 +325,67 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
   };
 
   /**
-   * "Selection" means the whole selection, figures included (ADR-035
-   * amendments).
-   *
-   * Picking that chip is the user saying what they are pointing at; requiring
-   * a second, separate click to include a figure inside it made the tool
-   * pedantic about a distinction only it could see. Runs only for this chip —
-   * paragraph and whole-document contexts would drag in figures nobody asked
-   * about, and "none" means none.
-   *
-   * Returns `false` when the selection held only a figure that cannot be sent
-   * (either an undecodable EMF/WMF metafile already explained by toast, or a
-   * figure-only selection on a text-only model whose `vision.reason` we toast
-   * instead of falling through to a misleading "Select some text" error).
+   * Stages `Context: Selection` figures and resolves how staged images should
+   * be handled for this run (ADR-034 / ADR-035):
+   *  - When a vision-capable model is confirmed (`canSendImages`), sends
+   *    `images` and routes the run to that vision model.
+   *  - When `staged.length > 0 && !canSendImages`, typed prompts and runs with
+   *    text context proceed without the image (with an informational toast) so
+   *    having a text-only model loaded never blocks or crashes generation.
+   *  - Only when there is nothing left to send without the figure (e.g. a
+   *    selection-only template on an empty-text figure selection) do we toast
+   *    and stop cleanly in `idle`.
    */
-  const prepareSelectionRun = async (): Promise<boolean> => {
-    if (contextSource !== 'selection') return true;
-    const outcome: SelectionFigureOutcome = await attachSelectionFigures();
-    if (outcome === 'undecodable' && useAttachmentsStore.getState().images.length === 0) {
-      return false;
+  const prepareRunOptions = async (
+    activeModel: string,
+    activeDraft: string,
+  ): Promise<Pick<
+    GenerationInput,
+    'model' | 'images' | 'visionModel' | 'hasSkippedSelectionImage'
+  > | null> => {
+    if (contextSource === 'selection') {
+      const outcome: SelectionFigureOutcome = await attachSelectionFigures();
+      if (outcome === 'undecodable' && useAttachmentsStore.getState().images.length === 0) {
+        return null;
+      }
     }
-    if (
-      vision.reason !== null &&
-      useAttachmentsStore.getState().images.length > 0 &&
-      (await isDocumentSelectionTextEmpty())
-    ) {
-      toasts.info(vision.reason);
-      return false;
+
+    const staged = useAttachmentsStore.getState().images;
+    if (staged.length === 0) {
+      return vision.canSendImages
+        ? { model: activeModel, visionModel: vision.model }
+        : { model: activeModel };
     }
-    return true;
+
+    const effectiveVision = await resolveVisionForRun();
+    if (effectiveVision.canSendImages) {
+      return {
+        model: effectiveVision.model ?? activeModel,
+        images: staged.map((image) => image.dataBase64),
+        visionModel: effectiveVision.model,
+      };
+    }
+
+    const hasTypedFreePrompt = selectedPrompt === null && activeDraft.trim() !== '';
+    if (contextSource === 'selection') {
+      const selectionTextEmpty = await isDocumentSelectionTextEmpty();
+      if (selectionTextEmpty && !hasTypedFreePrompt) {
+        toasts.info(
+          effectiveVision.reason ??
+            `${activeModel} can't read images — pick or download a vision model first.`,
+        );
+        return null;
+      }
+    }
+
+    toasts.info(`${activeModel} can't read images — answering without the figure.`);
+    return {
+      model: activeModel,
+      visionModel: null,
+      ...(contextSource === 'selection' && hasTypedFreePrompt
+        ? { hasSkippedSelectionImage: true }
+        : {}),
+    };
   };
 
   const handleGenerate = async (): Promise<void> => {
@@ -281,14 +394,14 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
       if (generateDisabledReason !== undefined) toasts.info(generateDisabledReason);
       return;
     }
-    if (!(await prepareSelectionRun())) return;
+    const runOptions = await prepareRunOptions(model, draft);
+    if (runOptions === null) return;
     lastSubmittedDraft.current = draft;
     await generation.generate({
       template: selectedPrompt,
       draft,
       contextSource,
-      model,
-      ...resolveRunOptions(),
+      ...runOptions,
     });
   };
 
@@ -309,15 +422,15 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
       toasts.info('Type how to change the result, then press Refine');
       return;
     }
-    if (!(await prepareSelectionRun())) return;
+    const runOptions = await prepareRunOptions(model, draft);
+    if (runOptions === null) return;
     lastSubmittedDraft.current = draft;
     await generation.generate({
       template: selectedPrompt,
       draft,
       contextSource,
-      model,
       priorResult: streamText,
-      ...resolveRunOptions(),
+      ...runOptions,
     });
   };
 
@@ -418,7 +531,11 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
             void attachFromTransfer(event.dataTransfer);
           }}
         />
-        <AttachmentStrip />
+        <AttachmentStrip
+          onOpenSettings={() => {
+            setView('settings');
+          }}
+        />
         <div className={styles.chipRow}>
           <ContextSourcePicker
             value={contextSource}

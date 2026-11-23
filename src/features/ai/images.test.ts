@@ -176,4 +176,41 @@ describe('prepareImage', () => {
     expect(result).toEqual({ ok: false, reason: 'panel.tiff could not be read as an image.' });
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:broken-tiff');
   });
+
+  it('catches encodeToPng exceptions on ImageBitmap and returns ok: false without throwing', async () => {
+    const close = vi.fn();
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(() => Promise.resolve({ width: 400, height: 300, close })),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(() => {
+      throw new DOMException('Tainted canvas may not be exported.', 'SecurityError');
+    });
+
+    const result = await prepareImage(new Blob(['png'], { type: 'image/png' }), 'tainted.png');
+    expect(result).toEqual({ ok: false, reason: 'tainted.png could not be encoded.' });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('catches drawImage exceptions even if bitmap.close() also throws', async () => {
+    const close = vi.fn(() => {
+      throw new Error('Detached bitmap');
+    });
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(() => Promise.resolve({ width: 0, height: 0, close })),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(() => {
+        throw new DOMException('Invalid image state', 'InvalidStateError');
+      }),
+    } as unknown as CanvasRenderingContext2D);
+
+    const result = await prepareImage(new Blob(['png'], { type: 'image/png' }), 'broken.png');
+    expect(result).toEqual({ ok: false, reason: 'broken.png could not be encoded.' });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
 });
