@@ -52,6 +52,7 @@ import { createKnowledgeBaseProvider } from './context/knowledgeBaseProvider';
 import { buildChatRequest, type GenerationInput, type RetrievedContext } from './request';
 import { useStreamStore } from './stream.store';
 import { useAttachmentsStore } from './attachments.store';
+import { describeSkippedImages } from './useVisionModel';
 
 export interface UseGenerationResult {
   generate: (input: GenerationInput) => Promise<void>;
@@ -133,17 +134,21 @@ export function useGeneration(): UseGenerationResult {
        * history, calibration, and the budget all follow from that one fact.
        */
       const attachedImages = input.images?.length ?? 0;
+      const needed = neededVars(input.template, input.contextSource);
 
       // §11.1: capture context BEFORE the machine starts; unmet requirements stop here.
       let vars: PromptVars;
       try {
-        vars = await captureVars(neededVars(input.template, input.contextSource), input.draft);
+        vars = await captureVars(needed, input.draft);
+        const hasOtherTextForSelection =
+          (needed.has('input') && input.draft.trim() !== '') ||
+          (input.priorResult !== undefined && input.priorResult.trim() !== '') ||
+          stripWordControlChars(vars.paragraph ?? '').trim() !== '' ||
+          stripWordControlChars(vars.document ?? '').trim() !== '';
         assertRequiredContext(requiredVars(input.template, input.contextSource), vars, {
           hasImages: attachedImages > 0,
           hasSkippedSelectionImage:
-            input.hasSkippedSelectionImage === true &&
-            input.template === null &&
-            input.draft.trim() !== '',
+            input.hasSkippedSelectionImage === true && hasOtherTextForSelection,
         });
       } catch (cause) {
         const error = toAppError(
@@ -270,6 +275,23 @@ export function useGeneration(): UseGenerationResult {
         return;
       }
 
+      const effectiveModel =
+        runFigures.length > 0 && input.visionModel !== undefined && input.visionModel !== null
+          ? input.visionModel
+          : input.model;
+      const hasSkippedKbFigures = !canSeeFigures && sources.some((s) => s.figure !== undefined);
+      const imagesSkippedReason =
+        input.imagesSkippedReason ??
+        (input.hasSkippedSelectionImage === true || hasSkippedKbFigures
+          ? describeSkippedImages(effectiveModel)
+          : null);
+      if (
+        hasSkippedKbFigures &&
+        (input.imagesSkippedReason === undefined || input.imagesSkippedReason === null)
+      ) {
+        toasts.info(`${effectiveModel} can't read images — answering without retrieved figures.`);
+      }
+
       const budgetedVars: PromptVars =
         input.contextSource === 'none' || budget.documentContext === documentContext
           ? vars
@@ -279,8 +301,12 @@ export function useGeneration(): UseGenerationResult {
 
       const request = buildChatRequest(
         runFigures.length === 0
-          ? input
-          : { ...input, images: [...(input.images ?? []), ...runFigures.map((f) => f.dataBase64)] },
+          ? { ...input, model: effectiveModel }
+          : {
+              ...input,
+              model: effectiveModel,
+              images: [...(input.images ?? []), ...runFigures.map((f) => f.dataBase64)],
+            },
         budgetedVars,
         {
           temperature: settings.temperature,
@@ -295,10 +321,11 @@ export function useGeneration(): UseGenerationResult {
 
       streamOwner = controller;
       useStreamStore.getState().start({
-        model: input.model,
+        model: effectiveModel,
         promptId: input.template?.id ?? null,
         sources,
         budget,
+        ...(imagesSkippedReason === null ? {} : { imagesSkippedReason }),
       });
       const wasReset = (): boolean =>
         streamOwner !== controller || useStreamStore.getState().status === 'idle';
@@ -348,7 +375,7 @@ export function useGeneration(): UseGenerationResult {
         return useHistoryStore.getState().addRecord({
           prompt: input.draft,
           response: text,
-          model: input.model,
+          model: activeRequest.model,
           outcome,
           ...(input.template === null
             ? {}
@@ -407,20 +434,27 @@ export function useGeneration(): UseGenerationResult {
             releaseController();
             useStreamStore.getState().reset();
             toasts.info(
-              `${input.model} doesn't support image input. Choose or download a vision model to analyze figures.`,
+              `${activeRequest.model} doesn't support image input. Choose or download a vision model to analyze figures.`,
             );
             return;
           }
+          const runtimeSkippedReason = describeSkippedImages(activeRequest.model);
           if (useStreamStore.getState().text !== '') {
+            useStreamStore.getState().reset();
             useStreamStore.getState().start({
               model: activeRequest.model,
               promptId: input.template?.id ?? null,
               sources,
               budget,
+              imagesSkippedReason: runtimeSkippedReason,
             });
+          } else {
+            useStreamStore.getState().setImagesSkippedReason(runtimeSkippedReason);
           }
           activeRequest = stripRequestImages(activeRequest);
-          toasts.info(`${input.model} doesn't support image input — answering from text only.`);
+          toasts.info(
+            `${activeRequest.model} doesn't support image input — answering from text only.`,
+          );
           doneStats = await consumeStream(activeRequest);
           didSendImages = false;
         }

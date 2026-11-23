@@ -6,7 +6,7 @@ import type { HostInfo } from '../../services/office';
 import type { OllamaClient, OllamaModel, OllamaModelDetails } from '../../services/ollama';
 import { OllamaError } from '../../types/errors';
 import { useSettingsStore } from '../settings';
-import { useVisionModel } from './useVisionModel';
+import { describeSkippedImages, useVisionModel } from './useVisionModel';
 
 const BROWSER_HOST: HostInfo = { available: false, host: 'unknown', platform: 'unknown' };
 const initialSettings = useSettingsStore.getState();
@@ -111,7 +111,7 @@ describe('useVisionModel', () => {
     expect(result.current.reason).toBeNull();
   });
 
-  it('auto-falls back to an installed vision model (llava:7b) when visionModel is null and defaultModel lacks vision', async () => {
+  it('never switches to an installed vision model (llava:7b) when visionModel is null and defaultModel lacks vision', async () => {
     const showCalls: string[] = [];
     setServices({
       ollama: makeOllama({
@@ -129,6 +129,46 @@ describe('useVisionModel', () => {
     const { result } = renderHook(() => useVisionModel(), { wrapper: createWrapper() });
 
     await waitFor(() => {
+      expect(result.current.reason).toBe(
+        "Ollama reports that llama3.1:8b can't read images. Pick a vision model in Settings to send this.",
+      );
+    });
+    expect(result.current).toEqual({
+      model: 'llama3.1:8b',
+      supportsVision: false,
+      canSendImages: false,
+      isResolving: false,
+      isSeparateModel: false,
+      reason:
+        "Ollama reports that llama3.1:8b can't read images. Pick a vision model in Settings to send this.",
+    });
+    expect(showCalls).toEqual(['llama3.1:8b']);
+  });
+
+  it('uses an explicitly selected visionModel (llava:7b) when configured in Settings', async () => {
+    useSettingsStore.setState({
+      ...initialSettings,
+      defaultModel: 'llama3.1:8b',
+      visionModel: 'llava:7b',
+    });
+    const showCalls: string[] = [];
+    setServices({
+      ollama: makeOllama({
+        listModels: () => Promise.resolve([makeModel('llama3.1:8b'), makeModel('llava:7b')]),
+        showModel: (name) => {
+          showCalls.push(name);
+          return Promise.resolve(
+            name === 'llava:7b'
+              ? makeDetails(['completion', 'vision'])
+              : makeDetails(['completion']),
+          );
+        },
+      }),
+    });
+
+    const { result } = renderHook(() => useVisionModel(), { wrapper: createWrapper() });
+
+    await waitFor(() => {
       expect(result.current.canSendImages).toBe(true);
     });
     expect(result.current).toEqual({
@@ -139,30 +179,10 @@ describe('useVisionModel', () => {
       isSeparateModel: true,
       reason: null,
     });
-    expect(showCalls).toEqual(['llama3.1:8b', 'llava:7b']);
+    expect(showCalls).toEqual(['llava:7b']);
   });
 
-  it('reports non-vision reason on defaultModel when fallback candidate also lacks vision', async () => {
-    setServices({
-      ollama: makeOllama({
-        listModels: () => Promise.resolve([makeModel('llama3.1:8b'), makeModel('llava:7b')]),
-        showModel: () => Promise.resolve(makeDetails(['completion'])),
-      }),
-    });
-
-    const { result } = renderHook(() => useVisionModel(), { wrapper: createWrapper() });
-
-    await waitFor(() => {
-      expect(result.current.reason).toBe(
-        "Ollama reports that llama3.1:8b can't read images. Pick a vision model in Settings to send this.",
-      );
-    });
-    expect(result.current.model).toBe('llama3.1:8b');
-    expect(result.current.canSendImages).toBe(false);
-    expect(result.current.isSeparateModel).toBe(false);
-  });
-
-  it('does not auto-fallback when user explicitly chose a specific visionModel in Settings', async () => {
+  it('never switches away from an explicitly chosen non-vision visionModel even if llava:7b is installed', async () => {
     useSettingsStore.setState({
       ...initialSettings,
       defaultModel: 'llama3.1:8b',
@@ -192,5 +212,11 @@ describe('useVisionModel', () => {
     });
     expect(result.current.canSendImages).toBe(false);
     expect(result.current.model).toBe('mistral:7b');
+  });
+
+  it('formats a clear skipped-images notice naming the text-only model', () => {
+    expect(describeSkippedImages('llama3.1:8b')).toBe(
+      'Images were not read because no vision model is selected (llama3.1:8b is text-only). Select a vision model in Settings to include figures.',
+    );
   });
 });

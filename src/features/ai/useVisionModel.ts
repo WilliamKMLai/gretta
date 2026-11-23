@@ -6,38 +6,21 @@
  * Two callers answering this question separately is how they end up disagreeing:
  * a pane that says the image will be sent and a request that quietly drops it.
  *
- * `visionModel` is null for most people, meaning "use the general model", so the
- * usual resolution is a single `/api/show` on the model already selected. When
- * `visionModel === null` and `defaultModel` is confirmed text-only, we check the
- * installed model list for a vision-capable candidate (`qwen2.5vl`, `llava`, …)
- * and probe it once so image runs transparently route to an installed vision
- * model while text runs stay on `defaultModel`.
+ * User choice is strictly honored: `useVisionModel` inspects ONLY
+ * `visionModel ?? defaultModel` and never silently switches to another
+ * installed model. When `visionModel === null`, image capability is checked on
+ * `defaultModel` alone; if that model is text-only, runs fall back gracefully
+ * to text-only on the user's chosen model with an explicit notice.
  *
  * `canSendImages` is strictly `false` until `/api/show` positively confirms the
  * `'vision'` capability: sending `images` unverified while `/api/show` is still
  * in flight or timed out crashes Ollama with HTTP 400/500 on text-only models.
  */
 import { useSettingsStore } from '../settings';
-import { useModelDetails, useModels } from '../../hooks/useOllamaQueries';
-import type { OllamaModel } from '../../services/ollama';
+import { useModelDetails } from '../../hooks/useOllamaQueries';
 
 /** Capability flag Ollama reports for models that accept images. */
 export const VISION_CAPABILITY = 'vision';
-
-/**
- * Vision-capable model families in preference order for automatic fallback when
- * `visionModel === null` and `defaultModel` lacks `'vision'`.
- */
-export const VISION_FALLBACK_FAMILIES = [
-  'qwen2.5vl',
-  'llama3.2-vision',
-  'gemma3',
-  'llava',
-  'minicpm-v',
-  'pixtral',
-  'moondream',
-  'bakllava',
-] as const;
 
 export interface VisionModelState {
   /** The model a run carrying images should go to; null when none is chosen. */
@@ -62,29 +45,11 @@ export interface VisionModelState {
 }
 
 /**
- * Picks the highest-priority installed vision-named candidate other than
- * `excludeModel`, or `null` when none is installed.
+ * Calm, explicit notice rendered on text-only runs where staged or retrieved
+ * figures were omitted because no vision-capable model is selected.
  */
-export function findVisionFallbackCandidate(
-  installed: readonly OllamaModel[],
-  excludeModel: string | null,
-): string | null {
-  const candidates = installed.filter((model) => model.name !== excludeModel);
-  for (const family of VISION_FALLBACK_FAMILIES) {
-    const match = candidates.find((model) => {
-      const lower = model.name.toLowerCase();
-      if (family === 'llava') {
-        return lower.includes('llava') && !lower.includes('bakllava');
-      }
-      return lower.includes(family);
-    });
-    if (match !== undefined) return match.name;
-  }
-  const genericMatch = candidates.find((model) => {
-    const lower = model.name.toLowerCase();
-    return lower.includes('vision') || lower.includes('-vl');
-  });
-  return genericMatch?.name ?? null;
+export function describeSkippedImages(effectiveModel: string): string {
+  return `Images were not read because no vision model is selected (${effectiveModel} is text-only). Select a vision model in Settings to include figures.`;
 }
 
 export function describeVisionProblem(state: {
@@ -110,66 +75,26 @@ export function describeVisionProblem(state: {
 export function useVisionModel(): VisionModelState {
   const defaultModel = useSettingsStore((state) => state.defaultModel);
   const visionModel = useSettingsStore((state) => state.visionModel);
-  const models = useModels();
 
-  const primaryModel = visionModel ?? defaultModel;
-  const primaryDetails = useModelDetails(primaryModel);
-  const primarySupportsVision =
-    primaryDetails.data?.capabilities.includes(VISION_CAPABILITY) ?? false;
+  const model = visionModel ?? defaultModel;
+  const details = useModelDetails(model);
 
-  const primaryConfirmedNonVision =
-    visionModel === null &&
-    primaryModel !== null &&
-    primaryDetails.isSuccess &&
-    !primarySupportsVision;
-
-  const fallbackCandidate = primaryConfirmedNonVision
-    ? findVisionFallbackCandidate(models.data ?? [], primaryModel)
-    : null;
-  const fallbackDetails = useModelDetails(fallbackCandidate);
-  const fallbackSupportsVision =
-    fallbackCandidate !== null &&
-    fallbackDetails.isSuccess &&
-    fallbackDetails.data.capabilities.includes(VISION_CAPABILITY);
-  const fallbackPending = fallbackCandidate !== null && fallbackDetails.isPending;
-
-  if (fallbackSupportsVision) {
-    return {
-      model: fallbackCandidate,
-      supportsVision: true,
-      canSendImages: true,
-      isResolving: false,
-      isSeparateModel: fallbackCandidate !== defaultModel,
-      reason: null,
-    };
-  }
-
-  if (fallbackPending) {
-    return {
-      model: fallbackCandidate,
-      supportsVision: false,
-      canSendImages: false,
-      isResolving: true,
-      isSeparateModel: fallbackCandidate !== defaultModel,
-      reason: null,
-    };
-  }
-
-  const isResolving = primaryModel !== null && primaryDetails.isPending;
-  const supportsVision = primaryModel !== null && primaryDetails.isSuccess && primarySupportsVision;
+  const isResolving = model !== null && details.isPending;
+  const supportsVision =
+    model !== null && details.isSuccess && details.data.capabilities.includes(VISION_CAPABILITY);
   const canSendImages = supportsVision;
 
   return {
-    model: primaryModel,
+    model,
     supportsVision,
     canSendImages,
     isResolving,
     isSeparateModel: visionModel !== null && visionModel !== defaultModel,
     reason: describeVisionProblem({
-      model: primaryModel,
+      model,
       supportsVision,
       isResolving,
-      failed: primaryDetails.isError,
+      failed: details.isError,
     }),
   };
 }

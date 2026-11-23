@@ -277,6 +277,11 @@ describe('ChatView', () => {
       expect(
         await screen.findByText("llama3.1:8b can't read images — answering without the figure."),
       ).toBeInTheDocument();
+      expect(
+        await screen.findByText(
+          'Images were not read because no vision model is selected (llama3.1:8b is text-only). Select a vision model in Settings to include figures.',
+        ),
+      ).toBeInTheDocument();
       expect(screen.queryByText(/Select some text/i)).not.toBeInTheDocument();
       expect(screen.queryByText('Generation failed')).not.toBeInTheDocument();
       expect(requests).toHaveLength(1);
@@ -409,7 +414,7 @@ describe('ChatView', () => {
     expect(errorRequests[0]?.messages[0]?.images).toBeUndefined();
   });
 
-  it('auto-routes image runs to an installed vision model (llava:7b) while keeping text runs on defaultModel', async () => {
+  it('never switches to an installed vision model (llava:7b) when visionModel is null, running text-only on defaultModel with an explicit notice', async () => {
     const user = userEvent.setup();
     const requests: ChatRequest[] = [];
     const installed: OllamaModel[] = [
@@ -429,6 +434,80 @@ describe('ChatView', () => {
       },
     ];
 
+    useAttachmentsStore.getState().add([
+      {
+        id: 'att-no-autoswitch',
+        name: 'Figure 1',
+        dataBase64: 'RklHX0JBU0U2NA==',
+        width: 32,
+        height: 32,
+        bytes: 12,
+      },
+    ]);
+
+    const base = makeChatClient(requests, 'Text-only answer on chosen model.');
+    setServices({
+      ollama: {
+        ...base,
+        listModels: () => Promise.resolve(installed),
+        showModel: (name) =>
+          Promise.resolve({
+            family: name.startsWith('llava') ? 'llava' : 'llama',
+            parameterSize: '7B',
+            quantizationLevel: 'Q4_K_M',
+            format: 'gguf',
+            capabilities: name === 'llava:7b' ? ['completion', 'vision'] : ['completion'],
+            contextLength: 4096,
+          }),
+      },
+    });
+
+    renderChatView();
+
+    expect(
+      await screen.findByText(
+        "Ollama reports that llama3.1:8b can't read images. Pick a vision model in Settings to send this.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Answered by llava:7b/i)).not.toBeInTheDocument();
+
+    await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Describe Figure 1');
+    await user.click(screen.getByRole('button', { name: 'Generate' }));
+
+    expect(await screen.findByText('Text-only answer on chosen model.')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'Images were not read because no vision model is selected (llama3.1:8b is text-only). Select a vision model in Settings to include figures.',
+      ),
+    ).toBeInTheDocument();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.model).toBe('llama3.1:8b');
+    expect(requests[0]?.messages[0]?.images).toBeUndefined();
+    // Staged attachment remains available in case the user selects a vision model next.
+    expect(useAttachmentsStore.getState().images).toHaveLength(1);
+  });
+
+  it('routes image runs to an explicitly selected visionModel (llava:7b) while keeping plain-text runs on defaultModel', async () => {
+    const user = userEvent.setup();
+    const requests: ChatRequest[] = [];
+    const installed: OllamaModel[] = [
+      {
+        name: 'llama3.1:8b',
+        size: 4_700_000_000,
+        modifiedAt: '2026-07-01T00:00:00Z',
+        parameterSize: '8B',
+        quantization: 'Q4_K_M',
+      },
+      {
+        name: 'llava:7b',
+        size: 4_700_000_000,
+        modifiedAt: '2026-07-01T00:00:00Z',
+        parameterSize: '7B',
+        quantization: 'Q4_0',
+      },
+    ];
+
+    useSettingsStore.getState().setSettings({ visionModel: 'llava:7b' });
     useAttachmentsStore.getState().add([
       {
         id: 'att-vision',
@@ -471,7 +550,6 @@ describe('ChatView', () => {
     });
     expect(requests[0]?.model).toBe('llava:7b');
     expect(requests[0]?.messages[0]?.images).toEqual(['RklHX0JBU0U2NA==']);
-    // Image run succeeded with images, so attachment was cleared; next text run uses llama3.1:8b!
     expect(useAttachmentsStore.getState().images).toEqual([]);
 
     const textarea = screen.getByRole('textbox', { name: 'Prompt' });
@@ -484,6 +562,97 @@ describe('ChatView', () => {
     });
     expect(requests[1]?.model).toBe('llama3.1:8b');
     expect(requests[1]?.messages[0]?.images).toBeUndefined();
+  });
+
+  it('supports graceful text-only fallback on mixed text+figure selections, {{input}} templates, and Refine without switching models', async () => {
+    const user = userEvent.setup();
+    const requests: ChatRequest[] = [];
+    const pngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(() => Promise.resolve({ width: 32, height: 32, close: vi.fn() })),
+    );
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const urlSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue(`data:image/png;base64,${pngBase64}`);
+
+    try {
+      // 1. Mixed text + figure selection on selection-only template (builtin:proofreading)
+      const mockOffice = new MockOfficeService({
+        initialText: 'The enzyme activity rise sharply.',
+        selection: { start: 0, end: 33 },
+      });
+      mockOffice.setSelectedImages({
+        images: [{ name: 'Figure 1', mediaType: 'image/png', dataBase64: pngBase64 }],
+        undecodable: [],
+      });
+      setServices({ ollama: makeChatClient(requests, 'Proofread prose.'), office: mockOffice });
+      usePromptsStore.getState().setSelectedPrompt('builtin:proofreading');
+      useUiStore.getState().setContextSource('selection');
+
+      renderChatView();
+      expect(await screen.findByRole('img', { name: 'Figure 1' })).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Generate' }));
+      expect(await screen.findByText('Proofread prose.')).toBeInTheDocument();
+      const expectedNotice =
+        'Images were not read because no vision model is selected (llama3.1:8b is text-only). Select a vision model in Settings to include figures.';
+      expect(await screen.findByText(expectedNotice)).toBeInTheDocument();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.model).toBe('llama3.1:8b');
+      expect(requests[0]?.messages[1]?.images).toBeUndefined();
+      expect(requests[0]?.messages[1]?.content).toContain('The enzyme activity rise sharply.');
+
+      // 2. Refine on figure-only selection (even after document text selection becomes empty)
+      act(() => {
+        mockOffice.setText('');
+      });
+      const textarea = screen.getByRole('textbox', { name: 'Prompt' });
+      await user.type(textarea, 'Make it even more concise');
+      await user.click(screen.getByRole('button', { name: 'Refine' }));
+
+      await waitFor(() => {
+        expect(requests).toHaveLength(2);
+      });
+      expect(requests[1]?.model).toBe('llama3.1:8b');
+      expect(requests[1]?.messages[1]?.images).toBeUndefined();
+      expect(requests[1]?.messages[1]?.content).toContain('Make it even more concise');
+      expect(requests[1]?.messages[1]?.content).toContain(
+        '--- previous result ---\nProofread prose.',
+      );
+      expect(screen.getByText(expectedNotice)).toBeInTheDocument();
+
+      // 3. {{input}} custom template on figure-only selection
+      const customId = usePromptsStore.getState().addCustomPrompt({
+        name: 'Ask about selection',
+        category: 'custom',
+        description: 'Custom {{input}} template',
+        system: 'Be concise.',
+        user: '{{input}}\n\n{{selection}}',
+        requires: ['selection', 'input'],
+      });
+      act(() => {
+        usePromptsStore.getState().setSelectedPrompt(customId);
+        useUiStore.getState().setDraft('What statistical caveat applies here?');
+      });
+      await user.click(screen.getByRole('button', { name: 'Generate' }));
+
+      await waitFor(() => {
+        expect(requests).toHaveLength(3);
+      });
+      expect(requests[2]?.model).toBe('llama3.1:8b');
+      expect(requests[2]?.messages[1]?.images).toBeUndefined();
+      expect(requests[2]?.messages[1]?.content).toContain('What statistical caveat applies here?');
+    } finally {
+      ctxSpy.mockRestore();
+      urlSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('surfaces the WMF metafile paste workaround without a second empty-selection error on figure-only chart selections', async () => {

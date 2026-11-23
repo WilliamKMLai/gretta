@@ -276,6 +276,7 @@ export function ResponseView({ onRetry, compact = false }: ResponseViewProps = {
   const request = useStreamStore((state) => state.request);
   const sources = useStreamStore((state) => state.sources);
   const budget = useStreamStore((state) => state.budget);
+  const imagesSkippedReason = useStreamStore((state) => state.imagesSkippedReason);
   const budgetNote = budget === null ? null : describeBudget(budget);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -387,6 +388,11 @@ export function ResponseView({ onRetry, compact = false }: ResponseViewProps = {
               <div className={styles.text}>{text}</div>
             )}
           </div>
+          {imagesSkippedReason === null ? null : (
+            <MessageBar className={styles.notice} intent="info" layout="multiline">
+              <MessageBarBody>{imagesSkippedReason}</MessageBarBody>
+            </MessageBar>
+          )}
           {budgetNote === null ? null : (
             /*
              * Pinned and multiline. The note names every dropped source, so it runs

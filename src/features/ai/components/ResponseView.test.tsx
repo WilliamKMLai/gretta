@@ -174,4 +174,29 @@ describe('ResponseView', () => {
     await user.click(screen.getByRole('button', { name: 'Copy excerpt' }));
     expect(copy).toHaveBeenCalledWith('Vmax reached 14.2 umol/min at pH 7.4.');
   });
+
+  it('renders a calm info notice when images were not read because no vision model is selected and clears it on next normal run', () => {
+    const notice =
+      'Images were not read because no vision model is selected (llama3.1:8b is text-only). Select a vision model in Settings to include figures.';
+    useStreamStore.getState().start({
+      model: 'llama3.1:8b',
+      promptId: null,
+      imagesSkippedReason: notice,
+    });
+    useStreamStore.getState().appendToken('Text-only reply.');
+    useStreamStore.getState().complete(stats);
+
+    renderView();
+
+    expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(screen.getByText('Text-only reply.')).toBeInTheDocument();
+
+    act(() => {
+      useStreamStore.getState().start({ model: 'llama3.1:8b', promptId: null });
+      useStreamStore.getState().appendToken('Clean text run.');
+      useStreamStore.getState().complete(stats);
+    });
+
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+  });
 });

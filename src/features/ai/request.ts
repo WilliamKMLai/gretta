@@ -41,11 +41,16 @@ export interface GenerationInput {
    */
   visionModel?: string | null;
   /**
-   * True when a `Context: Selection` free-prompt run omitted a selected figure
-   * because no vision-capable model was available; suppresses an empty
-   * `--- selection ---` block while allowing the typed prompt to proceed.
+   * True when a `Context: Selection` run omitted a selected figure because no
+   * vision-capable model was selected; suppresses an empty `--- selection ---`
+   * block while allowing typed prompt or refinement text to proceed.
    */
   hasSkippedSelectionImage?: boolean;
+  /**
+   * Calm notice explaining why staged or retrieved figures were not read on
+   * this run, surfaced in `ResponseView` via `useStreamStore` (ADR-034).
+   */
+  imagesSkippedReason?: string | null;
 }
 
 /**
