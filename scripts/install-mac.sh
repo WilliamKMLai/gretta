@@ -43,7 +43,7 @@ What this script does:
   3. Installs & starts Ollama (via Homebrew or https://ollama.com/download/Ollama-darwin.zip)
   4. Offers starter local models: llama3.1:8b (~4.7 GB) and nomic-embed-text (~274 MB)
   5. Provisions the 365-day localhost HTTPS dev certificate & sideloads the Word manifest
-  6. Installs the com.gretta.local LaunchAgent and verifies https://127.0.0.1:3000 & :11436
+  6. Installs the com.gretta.local Word-process watcher (0 Node processes while Word is closed; starts :3000 & :11436 automatically when Word opens)
 EOF
 }
 
@@ -614,42 +614,72 @@ fi
 # ── 5. Certificate Setup, LaunchAgent & Word Handoff ─────────────────────────
 step "5. HTTPS certificate, background LaunchAgent & Word setup"
 
+WORD_APP="${SYSTEM_APPS_DIR}/Microsoft Word.app"
+WORD_WAS_ALREADY_OPEN=0
+WORD_LAUNCHED_BY_INSTALLER=0
+if [ "$DRY_RUN" -eq 0 ] && pgrep -x "Microsoft Word" >/dev/null 2>&1; then
+  WORD_WAS_ALREADY_OPEN=1
+fi
+
 if [ "$DRY_RUN" -eq 1 ]; then
   dry "Would run '${NODE_BIN} ${REPO_ROOT}/scripts/setup.mjs'"
 else
   (cd "$REPO_ROOT" && GRETTA_FROM_INSTALLER=1 "$NODE_BIN" "${REPO_ROOT}/scripts/setup.mjs")
 fi
 
-if [ "$NO_SERVICE" -eq 1 ]; then
-  info "Skipping background LaunchAgent installation (--no-service)."
-  info "Run 'pnpm start' whenever you want to launch GRETTA, or 'pnpm service:install' to enable login startup."
-elif [ "$DRY_RUN" -eq 1 ]; then
-  dry "Would run '${NODE_BIN} ${REPO_ROOT}/scripts/service.mjs install' (pinning LaunchAgent to ${NODE_BIN})"
-  dry "Would poll ${TASKPANE_HEALTH_URL} and ${KB_HEALTH_URL} (curl -ksf) for up to 15s"
-else
-  info "Installing and starting GRETTA background LaunchAgent..."
-  (cd "$REPO_ROOT" && "$NODE_BIN" "${REPO_ROOT}/scripts/service.mjs" install)
-
-  info "Verifying GRETTA task-pane server (:3000) and knowledge-base companion (:11436)..."
-  DAEMON_READY=0
-  attempt=0
-  while [ "$attempt" -lt 15 ]; do
+poll_daemon_health() {
+  local max_attempts="$1"
+  local attempt=0
+  while [ "$attempt" -lt "$max_attempts" ]; do
     if curl -ksf --max-time 2 "$TASKPANE_HEALTH_URL" >/dev/null 2>&1 \
       && curl -ksf --max-time 2 "$KB_HEALTH_URL" >/dev/null 2>&1; then
-      DAEMON_READY=1
-      break
+      return 0
     fi
     attempt=$((attempt + 1))
     sleep "$POLL_INTERVAL_SEC"
   done
+  return 1
+}
 
-  if [ "$DAEMON_READY" -ne 1 ]; then
-    fail "GRETTA background daemon did not pass health checks within 15 seconds (${TASKPANE_HEALTH_URL} & ${KB_HEALTH_URL}). Inspect ${GRETTA_DIR}/logs/daemon.err.log or run 'pnpm service:status'."
+if [ "$NO_SERVICE" -eq 1 ]; then
+  info "Skipping background LaunchAgent installation (--no-service)."
+  info "Run 'pnpm start' whenever you want to launch GRETTA, or 'pnpm service:install' to start GRETTA automatically whenever Word opens."
+elif [ "$DRY_RUN" -eq 1 ]; then
+  dry "Would run '${NODE_BIN} ${REPO_ROOT}/scripts/service.mjs install' (installing com.gretta.local Word-process watcher pinned to ${NODE_BIN})"
+  if [ -d "$WORD_APP" ]; then
+    dry "Would launch ${WORD_APP} (if not already open) and poll ${TASKPANE_HEALTH_URL} and ${KB_HEALTH_URL} (curl -ksf) for up to 20s"
+  else
+    dry "Would verify '${NODE_BIN} ${REPO_ROOT}/scripts/service.mjs status' (Node server stays off until Microsoft Word opens)"
   fi
-  ok "GRETTA background daemon is live and healthy"
+else
+  info "Installing GRETTA background Word watcher LaunchAgent..."
+  (cd "$REPO_ROOT" && "$NODE_BIN" "${REPO_ROOT}/scripts/service.mjs" install)
+
+  if [ "$WORD_WAS_ALREADY_OPEN" -eq 1 ]; then
+    info "Microsoft Word is open — verifying GRETTA task-pane server (:3000) and knowledge-base companion (:11436)..."
+    if ! poll_daemon_health 20; then
+      fail "GRETTA background daemon did not pass health checks within 20 seconds (${TASKPANE_HEALTH_URL} & ${KB_HEALTH_URL}). Inspect ${GRETTA_DIR}/logs/daemon.err.log or run 'pnpm service:status'."
+    fi
+    ok "GRETTA background daemon is live and healthy"
+  elif [ -d "$WORD_APP" ] && [ "${GRETTA_NO_OPEN_WORD:-0}" != "1" ] && command -v open >/dev/null 2>&1; then
+    ok "Microsoft Word found (${WORD_APP}). Opening Word now so the watcher starts GRETTA..."
+    open -a "$WORD_APP" >/dev/null 2>&1 || true
+    WORD_LAUNCHED_BY_INSTALLER=1
+
+    info "Verifying GRETTA task-pane server (:3000) and knowledge-base companion (:11436)..."
+    if ! poll_daemon_health 20; then
+      fail "GRETTA background daemon did not pass health checks within 20 seconds after launching Word (${TASKPANE_HEALTH_URL} & ${KB_HEALTH_URL}). Inspect ${GRETTA_DIR}/logs/daemon.err.log or run 'pnpm service:status'."
+    fi
+    ok "GRETTA background daemon is live and healthy"
+  else
+    info "Verifying GRETTA Word watcher status (Microsoft Word is currently closed)..."
+    if ! (cd "$REPO_ROOT" && "$NODE_BIN" "${REPO_ROOT}/scripts/service.mjs" status); then
+      fail "GRETTA background service status check failed. Inspect ${GRETTA_DIR}/logs/daemon.err.log."
+    fi
+    ok "GRETTA Word watcher is active — GRETTA's Node server stays off (zero idle Node processes) until Microsoft Word opens"
+  fi
 fi
 
-WORD_APP="${SYSTEM_APPS_DIR}/Microsoft Word.app"
 printf '\n%sAll set!%s\n' "$BOLD" "$RESET"
 
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -662,21 +692,24 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 if [ -d "$WORD_APP" ]; then
-  if pgrep -x "Microsoft Word" >/dev/null 2>&1; then
+  if [ "$WORD_WAS_ALREADY_OPEN" -eq 1 ]; then
     warn "Microsoft Word is currently open."
     printf '  Please %squit Microsoft Word completely (⌘Q) and reopen it once%s so Word loads the sideloaded GRETTA add-in.\n' "$BOLD" "$RESET"
     printf '  Then open any document and click %sHome -> Add-ins -> GRETTA%s.\n\n' "$BOLD" "$RESET"
+  elif [ "$WORD_LAUNCHED_BY_INSTALLER" -eq 1 ]; then
+    printf '  In Word, open a document and click %sHome -> Add-ins -> GRETTA%s.\n' "$BOLD" "$RESET"
+    printf '  %sGRETTA runs automatically while Word is open and stops cleanly when you quit Word.%s\n\n' "$DIM" "$RESET"
   elif [ "$NO_SERVICE" -eq 0 ]; then
-    ok "Microsoft Word found (${WORD_APP}). Opening Word now..."
-    if [ "${GRETTA_NO_OPEN_WORD:-0}" != "1" ] && command -v open >/dev/null 2>&1; then
-      open -a "$WORD_APP" >/dev/null 2>&1 || true
-    fi
-    printf '  In Word, open a document and click %sHome -> Add-ins -> GRETTA%s.\n\n' "$BOLD" "$RESET"
+    info "Microsoft Word is installed (${WORD_APP}), and GRETTA's Word watcher is armed."
+    printf '  Open Microsoft Word anytime — GRETTA starts its local server automatically — then click %sHome -> Add-ins -> GRETTA%s.\n\n' "$BOLD" "$RESET"
   else
     info "Microsoft Word is installed (${WORD_APP})."
     printf '  Start GRETTA with %spnpm start%s, then open Word and click %sHome -> Add-ins -> GRETTA%s.\n\n' "$BOLD" "$RESET" "$BOLD" "$RESET"
   fi
 else
   info "Microsoft Word for Mac was not found at ${WORD_APP}."
+  if [ "$NO_SERVICE" -eq 0 ]; then
+    info "GRETTA's local Node server stays off until Microsoft Word opens (or run 'pnpm service:install --always-on' if you only use Word on the web)."
+  fi
   printf '  Install Microsoft Word (or upload manifest/manifest.xml at https://word.new), then open %sHome -> Add-ins -> GRETTA%s.\n\n' "$BOLD" "$RESET"
 fi

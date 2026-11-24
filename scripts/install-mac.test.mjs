@@ -120,7 +120,8 @@ describe('scripts/install-mac.sh & Install GRETTA.command', () => {
   });
 
   it('keeps executable permissions, LF line endings, .gitattributes rules, and valid bash syntax', () => {
-    for (const filePath of [installScriptPath, commandLauncherPath]) {
+    const wordWatchScriptPath = join(repoRoot, 'scripts', 'word-watch.sh');
+    for (const filePath of [installScriptPath, commandLauncherPath, wordWatchScriptPath]) {
       assert.equal(existsSync(filePath), true, `Expected ${filePath} to exist`);
       const mode = statSync(filePath).mode;
       assert.notEqual(mode & 0o111, 0, `Expected executable bit on ${filePath}`);
@@ -580,5 +581,84 @@ describe('scripts/install-mac.sh & Install GRETTA.command', () => {
     assert.match(calls, /brew:install --cask ollama-app/u);
     assert.doesNotMatch(calls, /ollama:pull/u);
     assert.doesNotMatch(calls, /open:-a .*Microsoft Word\.app/u);
+  });
+
+  it('verifies service.mjs status instead of failing :3000 health checks when Word stays closed or is not installed', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'gretta-mac-word-closed-'));
+    const homeDir = join(tempDir, 'home');
+    const mockBin = join(tempDir, 'mock-bin');
+    const appsWithWord = join(tempDir, 'AppsWithWord');
+    const emptyApps = join(tempDir, 'EmptyApps');
+    const fakeRepo = createFakeRepo(tempDir);
+    const logFile = join(tempDir, 'calls.log');
+
+    mkdirSync(homeDir, { recursive: true });
+    mkdirSync(join(appsWithWord, 'Microsoft Word.app'), { recursive: true });
+    mkdirSync(emptyApps, { recursive: true });
+    writeFileSync(logFile, '', 'utf8');
+
+    writeExecutable(join(mockBin, 'node'), [
+      '#!/usr/bin/env bash',
+      'if [ "${1:-}" = "--version" ]; then echo "v22.14.0"; exit 0; fi',
+      `printf 'node:%s\\n' "$*" >> "${logFile}"`,
+    ]);
+    writeExecutable(join(mockBin, 'pnpm'), [
+      '#!/usr/bin/env bash',
+      'if [ "${1:-}" = "--version" ]; then echo "11.13.1"; exit 0; fi',
+      `printf 'pnpm:%s\\n' "$*" >> "${logFile}"`,
+    ]);
+    writeExecutable(join(mockBin, 'ollama'), [
+      '#!/usr/bin/env bash',
+      'if [ "${1:-}" = "--version" ]; then echo "ollama version is 0.6.2"; exit 0; fi',
+    ]);
+    writeExecutable(join(mockBin, 'pgrep'), ['#!/usr/bin/env bash', 'exit 1']);
+    writeExecutable(join(mockBin, 'open'), [
+      '#!/usr/bin/env bash',
+      `printf 'open:%s\\n' "$*" >> "${logFile}"`,
+    ]);
+    // `:3000` and `:11436` deliberately fail (exit 7 = connection refused) because Word is closed!
+    writeExecutable(join(mockBin, 'curl'), [
+      '#!/usr/bin/env bash',
+      `printf 'curl:%s\\n' "$*" >> "${logFile}"`,
+      'case "$*" in',
+      '  *11434/api/version*) printf \'{"version":"0.6.2"}\'; exit 0 ;;',
+      '  *) exit 7 ;;',
+      'esac',
+    ]);
+
+    // Case A: Word is installed, but GRETTA_NO_OPEN_WORD=1 keeps Word closed.
+    const noOpenRes = runInstaller(['--yes', '--skip-models'], {
+      HOME: homeDir,
+      TMPDIR: tempDir,
+      PATH: `${mockBin}:/usr/bin:/bin`,
+      GRETTA_REPO_ROOT: fakeRepo,
+      GRETTA_SYSTEM_APPS_DIR: appsWithWord,
+      GRETTA_NO_OPEN_WORD: '1',
+    });
+    assert.equal(noOpenRes.status, 0, `STDERR:\n${noOpenRes.stderr}\nSTDOUT:\n${noOpenRes.stdout}`);
+    assert.match(noOpenRes.stdout, /Node server stays off .* until Microsoft Word opens/iu);
+
+    let calls = readFileSync(logFile, 'utf8');
+    assert.match(calls, /service\.mjs install/u);
+    assert.match(calls, /service\.mjs status/u);
+    assert.doesNotMatch(calls, /3000\/taskpane\.html/u);
+    assert.doesNotMatch(calls, /open:-a .*Microsoft Word\.app/u);
+
+    // Case B: Microsoft Word.app is not installed yet on the Mac.
+    writeFileSync(logFile, '', 'utf8');
+    const noWordRes = runInstaller(['--yes', '--skip-models'], {
+      HOME: homeDir,
+      TMPDIR: tempDir,
+      PATH: `${mockBin}:/usr/bin:/bin`,
+      GRETTA_REPO_ROOT: fakeRepo,
+      GRETTA_SYSTEM_APPS_DIR: emptyApps,
+      GRETTA_NO_OPEN_WORD: '0',
+    });
+    assert.equal(noWordRes.status, 0, `STDERR:\n${noWordRes.stderr}\nSTDOUT:\n${noWordRes.stdout}`);
+    assert.match(noWordRes.stdout, /Node server stays off .* until Microsoft Word opens/iu);
+
+    calls = readFileSync(logFile, 'utf8');
+    assert.match(calls, /service\.mjs status/u);
+    assert.doesNotMatch(calls, /3000\/taskpane\.html/u);
   });
 });

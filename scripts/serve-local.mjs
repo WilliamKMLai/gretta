@@ -199,7 +199,8 @@ async function main() {
   const isWindows = osPlatform === 'win32';
   const host = process.env.GRETTA_HOST ?? '127.0.0.1';
   const port = Number(process.env.GRETTA_PORT ?? 3000);
-  const dataDir = process.env.GRETTA_KB_DIR ?? join(homedir(), '.gretta');
+  const dataDir =
+    process.env.GRETTA_KB_DIR ?? process.env.GRETTA_STATE_DIR ?? join(homedir(), '.gretta');
   const certDir = process.env.GRETTA_CERT_DIR ?? join(homedir(), '.office-addin-dev-certs');
   const distDir = join(defaultRepoRoot, 'dist');
   const pidFile = join(dataDir, 'daemon.pid');
@@ -323,6 +324,18 @@ async function main() {
     }, 350);
   };
 
+  process.on('SIGINT', () => {
+    shutdown(0);
+  });
+  process.on('SIGTERM', () => {
+    shutdown(0);
+  });
+  if (!isWindows) {
+    process.on('SIGHUP', () => {
+      shutdown(0);
+    });
+  }
+
   const spawnSupervised = (label, args) => {
     const child = spawn(process.execPath, args, {
       cwd: defaultRepoRoot,
@@ -380,18 +393,6 @@ async function main() {
     '--experimental-strip-types',
     join(defaultRepoRoot, 'scripts', 'kb', 'server.mts'),
   ]);
-
-  process.on('SIGINT', () => {
-    shutdown(0);
-  });
-  process.on('SIGTERM', () => {
-    shutdown(0);
-  });
-  if (!isWindows) {
-    process.on('SIGHUP', () => {
-      shutdown(0);
-    });
-  }
 }
 
 const isMain =
