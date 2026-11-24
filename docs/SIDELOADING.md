@@ -23,7 +23,7 @@ pnpm start            # registers manifest in HKCU\...\Wef\Developer + starts de
 1. **Close Word completely and reopen it** once after the first run.
 2. In Word: **Home → Add-ins → More Add-ins** (older builds: **Insert → My Add-ins**) → **MY ADD-INS** (under **Developer Add-ins**) → **GRETTA** → **Add**.
 
-An **Open GRETTA** button appears on the Home ribbon. Re-run with `pnpm start --no-sideload` if the manifest is already registered, or run `pnpm service:install` once to run GRETTA automatically at login with no terminal window.
+An **Open GRETTA** button appears on the Home ribbon. Re-run with `pnpm start --no-sideload` if the manifest is already registered, or run `pnpm service:install` once so GRETTA starts automatically whenever Microsoft Word opens (with zero Node servers running while Word is closed) and needs no open terminal window.
 
 <details>
 <summary><strong>Manual shared-folder catalog (fallback for Group Policy–locked or perpetual Office builds)</strong></summary>
@@ -54,7 +54,7 @@ No pre-installed Node.js, `pnpm`, Homebrew, or Ollama is needed:
 1. Verifies Node.js ≥ 22.13 — or downloads `node-v22.*-darwin-*.tar.gz` over TLS 1.2+, cryptographically verifies its SHA-256 checksum against `SHASUMS256.txt`, and extracts a portable runtime into `~/.gretta/node`.
 2. Enables `pnpm` in `~/.gretta/bin` via Corepack (zero `sudo`) and installs project dependencies (prompting `xcode-select --install` automatically if native SQLite build tools are missing).
 3. Installs and starts Ollama (`brew install --cask ollama-app` when Homebrew is present, or `Ollama-darwin.zip` into `/Applications` / `~/Applications`), then offers starter models (`llama3.1:8b` ~4.7 GB and `nomic-embed-text` ~274 MB).
-4. Trusts the 365-day localhost HTTPS dev certificate (macOS prompts once for your Keychain password), copies `manifest/manifest.xml` into Word's `wef` folder, registers the `com.gretta.local` background `LaunchAgent` pinned to that Node binary, verifies `https://127.0.0.1:3000/taskpane.html` and `https://127.0.0.1:11436/health`, and opens Microsoft Word (or reminds you to quit with `⌘Q` and reopen once if Word was already running).
+4. Trusts the 365-day localhost HTTPS dev certificate (macOS prompts once for your Keychain password), copies `manifest/manifest.xml` into Word's `wef` folder, registers the `com.gretta.local` Word-process watcher `LaunchAgent` pinned to that Node binary (zero Node processes while Word is closed; starts `:3000`, `:11435`, and `:11436` automatically when Word opens and shuts them down when Word closes), opens Microsoft Word (or reminds you to quit with `⌘Q` and reopen once if Word was already running), and verifies `https://127.0.0.1:3000/taskpane.html` and `https://127.0.0.1:11436/health`.
 
 Then in Word, open a document and click **Home → Add-ins → GRETTA**.
 
@@ -66,7 +66,7 @@ pnpm start            # (or: pnpm dev:mac) sideloads manifest + starts dev serve
 
 `pnpm start` copies the manifest into Word's `wef` folder, provisions the 365-day localhost certificate once, starts the Vite server, the HTTPS→Ollama proxy, and the knowledge-base companion together (logs prefixed `[dev]`, `[proxy]`, and `[kb]`), and tears all three down on Ctrl+C. Word reads the add-in folder only at launch, so **quit Word completely (⌘Q) and reopen** after the first run. Then **Home → Add-ins → GRETTA**; when the default `http://127.0.0.1:11434` health check fails, GRETTA automatically falls back to `https://localhost:11435` (and switches back automatically if you open `pnpm dev:web`).
 
-Re-run with `pnpm start --no-sideload` if the manifest is already in place, or run `pnpm service:install` once so GRETTA starts quietly at login without keeping Terminal open.
+Re-run with `pnpm start --no-sideload` if the manifest is already in place, or run `pnpm service:install` once so GRETTA starts automatically whenever Microsoft Word opens (and stops when Word closes) without keeping Terminal open.
 
 <details>
 <summary><strong>Manual steps (fallback, if you prefer to run pieces yourself)</strong></summary>
@@ -104,18 +104,19 @@ Word for Mac reads dev manifests from its `wef` folder. In separate terminals/st
 2. **Home → Add-ins → More Add-ins** (or **Insert → Add-ins**) → **MY ADD-INS** tab → **Upload My Add-in**.
 3. Browse to `manifest/manifest.xml` → **Upload**.
 
-The pane is served from your machine's `https://localhost:3000`, so `pnpm start` (or the background service) must be running on the same machine. Chromium-based browsers can call Ollama directly; Safari has the same mixed-content limitation as Word for Mac (use `pnpm proxy`).
+The pane is served from your machine's `https://localhost:3000`, so `pnpm start` (or `pnpm service:install --always-on` if desktop Word is not open) must be running on the same machine. Chromium-based browsers can call Ollama directly; Safari has the same mixed-content limitation as Word for Mac (use `pnpm proxy`).
 
 ---
 
 ## Optional: Background Login Service (No Open Terminal)
 
-Once sideloading works, you can install GRETTA as a lightweight user-level login daemon (`~/Library/LaunchAgents/com.gretta.local.plist` on macOS, or a hidden `ONLOGON` scheduled task on Windows) that serves the production `dist/` bundle + proxy + KB companion automatically whenever you log in:
+Once sideloading works, you can install GRETTA as a lightweight user-level background watcher (`~/Library/LaunchAgents/com.gretta.local.plist` on macOS, or a hidden `ONLOGON` scheduled task on Windows). By default (`word-watch` mode), **zero Node.js processes run while Microsoft Word is closed** — a tiny OS watcher waits idly, boots the production `dist/` server (`:3000`), proxy (`:11435` on macOS), and KB companion (`:11436`) automatically as soon as Word opens, and shuts all three down cleanly a few seconds after Word closes:
 
 ```bash
-pnpm service:install    # register + start background daemon
-pnpm service:status     # inspect daemon status and log directory
-pnpm service:uninstall  # stop + remove background daemon
+pnpm service:install               # default: run Node servers only while Microsoft Word is open
+pnpm service:install --always-on   # opt-in: keep Node servers running continuously (for Word on the web)
+pnpm service:status                # inspect watcher + Node server status and log directory
+pnpm service:uninstall             # stop + remove background watcher and daemon
 ```
 
 ---

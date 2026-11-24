@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -10,9 +18,11 @@ import {
   buildLaunchAgentPlist,
   buildSchtasksCreateArgs,
   buildWindowsTaskCommand,
+  formatServiceStatus,
   getServiceStatus,
   installService,
   launchAgentPlistPath,
+  parseServiceCliArgs,
   uninstallService,
 } from './service.mjs';
 import { EMBEDDING_MODEL_RE, inspectDevCertificate } from './setup.mjs';
@@ -36,32 +46,73 @@ describe('scripts/service.mjs — macOS LaunchAgent & Windows schtasks', () => {
     tempDir = undefined;
   });
 
-  it('builds a macOS LaunchAgent plist using node directly (never pnpm) with XML escaping', () => {
-    const plist = buildLaunchAgentPlist({
+  it('defaults macOS LaunchAgent plist to word-watch.sh and supports --always-on mode with XML escaping', () => {
+    const watchPlist = buildLaunchAgentPlist({
       nodePath: '/Users/r&d/.volta/bin/node',
       repoRoot: '/Users/r&d/My Gretta',
       logDir: '/Users/r&d/.gretta/logs',
     });
 
-    assert.ok(plist.includes(`<string>${MAC_SERVICE_LABEL}</string>`));
-    assert.ok(plist.includes('<string>/Users/r&amp;d/.volta/bin/node</string>'));
-    assert.ok(plist.includes('<string>/Users/r&amp;d/My Gretta/scripts/serve-local.mjs</string>'));
-    assert.ok(plist.includes('<key>RunAtLoad</key>\n  <true/>'));
-    assert.ok(plist.includes('<key>KeepAlive</key>\n  <true/>'));
-    assert.ok(!plist.includes('pnpm'));
+    assert.ok(watchPlist.includes(`<string>${MAC_SERVICE_LABEL}</string>`));
+    assert.ok(watchPlist.includes('<string>/bin/bash</string>'));
+    assert.ok(
+      watchPlist.includes('<string>/Users/r&amp;d/My Gretta/scripts/word-watch.sh</string>'),
+    );
+    assert.ok(watchPlist.includes('<string>/Users/r&amp;d/.volta/bin/node</string>'));
+    assert.ok(
+      watchPlist.includes('<string>/Users/r&amp;d/My Gretta/scripts/serve-local.mjs</string>'),
+    );
+    assert.ok(watchPlist.includes('<key>RunAtLoad</key>\n  <true/>'));
+    assert.ok(watchPlist.includes('<key>KeepAlive</key>\n  <true/>'));
+    assert.ok(!watchPlist.includes('pnpm'));
+
+    const alwaysOnPlist = buildLaunchAgentPlist({
+      nodePath: '/Users/r&d/.volta/bin/node',
+      repoRoot: '/Users/r&d/My Gretta',
+      logDir: '/Users/r&d/.gretta/logs',
+      mode: 'always-on',
+    });
+    assert.ok(!alwaysOnPlist.includes('word-watch.sh'));
+    assert.ok(alwaysOnPlist.includes('<string>/Users/r&amp;d/.volta/bin/node</string>'));
+    assert.ok(
+      alwaysOnPlist.includes('<string>/Users/r&amp;d/My Gretta/scripts/serve-local.mjs</string>'),
+    );
   });
 
-  it('builds a hidden Windows logon task command via powershell -WindowStyle Hidden', () => {
-    const cmd = buildWindowsTaskCommand({
+  it('defaults Windows logon task to windowless word-watch.ps1 (<= 261 chars) and supports --always-on', () => {
+    const watchCmd = buildWindowsTaskCommand({
       nodePath: 'C:\\Program Files\\nodejs\\node.exe',
       repoRoot: "C:\\Users\\O'Neil\\gretta",
       logFile: "C:\\Users\\O'Neil\\.gretta\\logs\\daemon.log",
     });
 
-    assert.ok(cmd.includes('powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden'));
-    assert.ok(cmd.includes("'C:\\Program Files\\nodejs\\node.exe'"));
-    assert.ok(cmd.includes("'C:\\Users\\O''Neil\\gretta\\scripts\\serve-local.mjs'"));
-    assert.ok(!cmd.includes('pnpm'));
+    assert.ok(
+      watchCmd.includes(
+        'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File',
+      ),
+    );
+    assert.ok(watchCmd.includes('"C:\\Users\\O\'Neil\\gretta\\scripts\\word-watch.ps1"'));
+    assert.ok(watchCmd.includes('"C:\\Program Files\\nodejs\\node.exe"'));
+    assert.ok(watchCmd.includes('"C:\\Users\\O\'Neil\\.gretta\\logs\\daemon.log"'));
+    assert.ok(!watchCmd.includes('pnpm'));
+    assert.ok(
+      watchCmd.length <= 261,
+      `Expected schtasks /TR <= 261 chars, got ${String(watchCmd.length)}`,
+    );
+
+    const alwaysOnCmd = buildWindowsTaskCommand({
+      nodePath: 'C:\\Program Files\\nodejs\\node.exe',
+      repoRoot: "C:\\Users\\O'Neil\\gretta",
+      logFile: "C:\\Users\\O'Neil\\.gretta\\logs\\daemon.log",
+      mode: 'always-on',
+    });
+    assert.ok(
+      alwaysOnCmd.includes(
+        'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command',
+      ),
+    );
+    assert.ok(alwaysOnCmd.includes("'C:\\Program Files\\nodejs\\node.exe'"));
+    assert.ok(alwaysOnCmd.includes("'C:\\Users\\O''Neil\\gretta\\scripts\\serve-local.mjs'"));
 
     const args = buildSchtasksCreateArgs({
       nodePath: 'C:\\Program Files\\nodejs\\node.exe',
@@ -71,7 +122,25 @@ describe('scripts/service.mjs — macOS LaunchAgent & Windows schtasks', () => {
     assert.deepEqual(args.slice(0, 5), ['/Create', '/SC', 'ONLOGON', '/TN', WIN_TASK_NAME]);
   });
 
-  it('installs, inspects status, and uninstalls cleanly on macOS', () => {
+  it('parses CLI flags cleanly (--always-on, --word-watch, and pnpm -- separator)', () => {
+    assert.deepEqual(parseServiceCliArgs([]), { subcommand: 'status', mode: 'word-watch' });
+    assert.deepEqual(parseServiceCliArgs(['install']), {
+      subcommand: 'install',
+      mode: 'word-watch',
+    });
+    assert.deepEqual(parseServiceCliArgs(['install', '--always-on']), {
+      subcommand: 'install',
+      mode: 'always-on',
+    });
+    assert.deepEqual(parseServiceCliArgs(['install', '--', '--always-on']), {
+      subcommand: 'install',
+      mode: 'always-on',
+    });
+    assert.throws(() => parseServiceCliArgs(['install', '--bogus']), /Unknown option/u);
+    assert.throws(() => parseServiceCliArgs(['restart']), /Unknown service command/u);
+  });
+
+  it('installs word-watch on macOS, distinguishes idle vs Word-open status, and kills both watcher + daemon on uninstall', () => {
     tempDir = mkdtempSync(join(tmpdir(), 'gretta-svc-mac-'));
     const home = join(tempDir, 'home');
     const repo = join(tempDir, 'repo');
@@ -79,6 +148,9 @@ describe('scripts/service.mjs — macOS LaunchAgent & Windows schtasks', () => {
     writeFileSync(join(repo, 'manifest', 'manifest.xml'), '<OfficeApp />');
 
     const calls = [];
+    const killedPids = [];
+    const alivePids = new Set([4242]);
+
     const run = (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === 'launchctl' && args[0] === 'print') {
@@ -94,11 +166,15 @@ describe('scripts/service.mjs — macOS LaunchAgent & Windows schtasks', () => {
       nodePath: '/opt/homebrew/bin/node',
       uid: 501,
       run,
+      killPid: (pid) => killedPids.push(pid),
     });
 
     const plistFile = launchAgentPlistPath(home);
     assert.equal(installed.target, plistFile);
-    assert.ok(readFileSync(plistFile, 'utf8').includes('/opt/homebrew/bin/node'));
+    assert.equal(installed.mode, 'word-watch');
+    const plistXml = readFileSync(plistFile, 'utf8');
+    assert.ok(plistXml.includes('word-watch.sh'));
+    assert.ok(plistXml.includes('/opt/homebrew/bin/node'));
     assert.equal(
       readFileSync(
         join(
@@ -122,16 +198,73 @@ describe('scripts/service.mjs — macOS LaunchAgent & Windows schtasks', () => {
       ),
     );
 
-    const status = getServiceStatus({ osPlatform: 'darwin', home, uid: 501, run });
-    assert.equal(status.installed, true);
-    assert.equal(status.running, true);
-    assert.equal(status.pid, 4242);
+    // 1. Word closed: watcher running (PID 4242), no live daemon.pid -> idle ("Node server: off").
+    const idleStatus = getServiceStatus({
+      osPlatform: 'darwin',
+      home,
+      uid: 501,
+      run,
+      isPidAlive: (pid) => alivePids.has(pid),
+    });
+    assert.equal(idleStatus.installed, true);
+    assert.equal(idleStatus.mode, 'word-watch');
+    assert.equal(idleStatus.watcherRunning, true);
+    assert.equal(idleStatus.watcherPid, 4242);
+    assert.equal(idleStatus.daemonRunning, false);
+    assert.equal(idleStatus.daemonPid, null);
+    assert.match(
+      formatServiceStatus(idleStatus),
+      /GRETTA background service: idle — waiting for Microsoft Word \(Node server: off; watcher PID 4242\)/u,
+    );
 
-    const removed = uninstallService({ osPlatform: 'darwin', home, uid: 501, run });
+    // Stale dead daemon.pid is ignored when process.kill(pid, 0) / isPidAlive reports false.
+    writeFileSync(join(home, '.gretta', 'daemon.pid'), '9999\n');
+    const staleStatus = getServiceStatus({
+      osPlatform: 'darwin',
+      home,
+      uid: 501,
+      run,
+      isPidAlive: (pid) => alivePids.has(pid),
+    });
+    assert.equal(staleStatus.daemonRunning, false);
+    assert.equal(staleStatus.daemonPid, null);
+
+    // 2. Word open: live daemon.pid (PID 5150) + watcher (PID 4242) -> running.
+    writeFileSync(join(home, '.gretta', 'watcher.pid'), '4242\n');
+    writeFileSync(join(home, '.gretta', 'daemon.pid'), '5150\n');
+    alivePids.add(5150);
+
+    const openStatus = getServiceStatus({
+      osPlatform: 'darwin',
+      home,
+      uid: 501,
+      run,
+      isPidAlive: (pid) => alivePids.has(pid),
+    });
+    assert.equal(openStatus.daemonRunning, true);
+    assert.equal(openStatus.daemonPid, 5150);
+    assert.equal(openStatus.watcherPid, 4242);
+    assert.match(
+      formatServiceStatus(openStatus),
+      /GRETTA background service: running — Microsoft Word is open \(Node server PID 5150, watcher PID 4242\)/u,
+    );
+
+    // 3. Uninstall terminates watcher first, then daemon, and deletes both PID files.
+    const removed = uninstallService({
+      osPlatform: 'darwin',
+      home,
+      uid: 501,
+      run,
+      killPid: (pid) => killedPids.push(pid),
+    });
     assert.equal(removed.removed, true);
+    assert.deepEqual(killedPids, [4242, 5150]);
+    assert.equal(existsSync(join(home, '.gretta', 'watcher.pid')), false);
+    assert.equal(existsSync(join(home, '.gretta', 'daemon.pid')), false);
+    assert.equal(existsSync(plistFile), false);
   });
 
-  it('installs, inspects status, and kills recorded daemon PID on Windows uninstall', () => {
+  it('installs, inspects status, and kills both watcher.pid + daemon.pid on Windows uninstall', () => {
     tempDir = mkdtempSync(join(tmpdir(), 'gretta-svc-win-'));
     const home = join(tempDir, 'home');
     const repo = join(tempDir, 'repo');
@@ -139,6 +272,7 @@ describe('scripts/service.mjs — macOS LaunchAgent & Windows schtasks', () => {
     writeFileSync(join(repo, 'manifest', 'manifest.xml'), '<OfficeApp />');
 
     const calls = [];
+    const alivePids = new Set([7777, 8888]);
     const run = (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === 'schtasks.exe' && args[0] === '/Query') {
@@ -158,15 +292,39 @@ describe('scripts/service.mjs — macOS LaunchAgent & Windows schtasks', () => {
     assert.equal(calls[0]?.[0], 'reg.exe');
     assert.equal(calls[1]?.[0], 'schtasks.exe');
     assert.ok(calls[1]?.[1].includes('ONLOGON'));
+    assert.ok(calls[1]?.[1].some((arg) => arg.includes('word-watch.ps1')));
+
+    writeFileSync(join(home, '.gretta', 'watcher.pid'), '7777\n');
+    const idleWin = getServiceStatus({
+      osPlatform: 'win32',
+      home,
+      run,
+      isPidAlive: (pid) => alivePids.has(pid),
+    });
+    assert.equal(idleWin.installed, true);
+    assert.equal(idleWin.mode, 'word-watch');
+    assert.equal(idleWin.watcherRunning, true);
+    assert.equal(idleWin.watcherPid, 7777);
+    assert.equal(idleWin.daemonRunning, false);
 
     writeFileSync(join(home, '.gretta', 'daemon.pid'), '8888\n');
-    const status = getServiceStatus({ osPlatform: 'win32', home, run });
-    assert.equal(status.installed, true);
-    assert.equal(status.running, true);
-    assert.equal(status.pid, 8888);
+    const activeWin = getServiceStatus({
+      osPlatform: 'win32',
+      home,
+      run,
+      isPidAlive: (pid) => alivePids.has(pid),
+    });
+    assert.equal(activeWin.daemonRunning, true);
+    assert.equal(activeWin.daemonPid, 8888);
+    assert.equal(activeWin.pid, 8888);
 
     const removed = uninstallService({ osPlatform: 'win32', home, run });
     assert.equal(removed.removed, true);
+    assert.ok(
+      calls.some(
+        ([c, a]) => c === 'taskkill.exe' && a[0] === '/PID' && a[1] === '7777' && a[2] === '/T',
+      ),
+    );
     assert.ok(
       calls.some(
         ([c, a]) => c === 'taskkill.exe' && a[0] === '/PID' && a[1] === '8888' && a[2] === '/T',
@@ -175,6 +333,46 @@ describe('scripts/service.mjs — macOS LaunchAgent & Windows schtasks', () => {
     assert.ok(
       calls.some(([c, a]) => c === 'schtasks.exe' && a[0] === '/Delete' && a[2] === WIN_TASK_NAME),
     );
+    assert.equal(existsSync(join(home, '.gretta', 'watcher.pid')), false);
+    assert.equal(existsSync(join(home, '.gretta', 'daemon.pid')), false);
+  });
+
+  it('supports --always-on service installation and status reporting', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'gretta-svc-always-'));
+    const home = join(tempDir, 'home');
+    const repo = join(tempDir, 'repo');
+    mkdirSync(repo, { recursive: true });
+
+    const run = (cmd, args) => {
+      if (cmd === 'launchctl' && args[0] === 'print') {
+        return { ok: true, stdout: 'state = running\n\tpid = 6060\n' };
+      }
+      return { ok: true, stdout: '' };
+    };
+
+    const res = installService({
+      osPlatform: 'darwin',
+      home,
+      repoRoot: repo,
+      nodePath: '/opt/homebrew/bin/node',
+      uid: 501,
+      mode: 'always-on',
+      run,
+    });
+    assert.equal(res.mode, 'always-on');
+
+    const status = getServiceStatus({
+      osPlatform: 'darwin',
+      home,
+      uid: 501,
+      run,
+      isPidAlive: () => false,
+    });
+    assert.equal(status.mode, 'always-on');
+    assert.equal(status.watcherRunning, false);
+    assert.equal(status.daemonRunning, true);
+    assert.equal(status.daemonPid, 6060);
+    assert.match(formatServiceStatus(status), /always-on mode \(Node server PID 6060\)/u);
   });
 });
 

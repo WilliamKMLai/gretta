@@ -334,9 +334,12 @@ async function main() {
         `${DIM}Then open Word, restart it once when prompted, go to the Home tab, and find GRETTA under Add-ins.${RESET}`,
       );
       console.log(
-        `\n${DIM}Optional — keep GRETTA running quietly in the background at login (no open terminal window needed):${RESET}`,
+        `\n${DIM}Optional — start GRETTA automatically whenever Microsoft Word opens (zero Node servers running while Word is closed):${RESET}`,
       );
-      console.log(`  ${BOLD}pnpm service:install${RESET}\n`);
+      console.log(`  ${BOLD}pnpm service:install${RESET}`);
+      console.log(
+        `${DIM}  (Only using Word on the web without desktop Word installed? Run ${RESET}${BOLD}pnpm service:install --always-on${RESET}${DIM} instead.)${RESET}\n`,
+      );
     }
   } else {
     const noun = failures === 1 ? 'thing above needs' : 'things above need';
