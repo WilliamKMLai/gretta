@@ -31,9 +31,9 @@ for the process a new phase follows.
 - **Phase 14 — Output fidelity & pane polish**, ADR-026. Markdown output renders and inserts
   as clean prose instead of literal `**bold**`; settings reorganized; embedding-model
   filtering; the GRETTA brand mark.
-- **Phase 15 — Literature discovery**, ADR-028–031. Search PubMed, Crossref, bioRxiv, and
-  medRxiv (the latter two via Crossref, filtered by DOI prefix), with results re-ranked
-  on-device against the passage you're writing, per-source credibility signals, and
+- **Phase 15 — Literature discovery**, ADR-028–031. Search PubMed, bioRxiv, medRxiv, and
+  OpenAlex (bioRxiv, medRxiv, and retraction/correction checks run via Crossref), with results
+  re-ranked on-device against the passage you're writing, per-source credibility signals, and
   retraction/correction flagging. Off by default, opt-in per source — the one exception to
   "nothing leaves the machine," and only ever a query you've reviewed and approved.
 - **Rebrand to GRETTA**, ADR-024, with a one-time adoption path so pre-rebrand settings,
@@ -61,7 +61,7 @@ for the process a new phase follows.
 **Scope:** a per-collection "Describe all figures now" action that walks the same on-demand path
 over every figure, with the estimated cost shown before it starts (measured at ~16s a figure),
 live progress, and cancel. This is finally the feature that justifies consuming the NDJSON
-progress stream the companion has served since ADR-020 and nothing has ever read (ADR-037).
+progress stream the companion has served since ADR-020 and nothing has ever read.
 
 **Exit criteria:** a 50-figure collection can be described in one pass, cancelled safely, and
 resumed without repeating work.
@@ -82,7 +82,7 @@ reference and bibliography entry.
 Not scheduled. Each needs its own ADR, and several need evidence anyone wants them.
 
 - **Model-agnostic backends** — llama.cpp directly, and OpenAI-compatible HTTP APIs. Bigger
-  than a driver swap: the architecture assumes exactly one local peer (§13.5) and the privacy
+  than a driver swap: the architecture assumes a local inference peer ([ARCHITECTURE.md](ARCHITECTURE.md) §11) and the privacy
   guarantees are built on it. Do this on demand, not on principle.
 - **Word-native revision** — track changes and batch comments across a document. High value
   for the revision workflow and squarely in Office.js territory.

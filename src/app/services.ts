@@ -28,8 +28,9 @@ import { createOllamaClient, findOllama } from '../services/ollama';
 import type { OllamaClient, OllamaClientConfig } from '../services/ollama';
 import { storageService } from '../services/storage';
 import type { StorageService } from '../services/storage';
+import { alternateLoopbackUrl } from '../utils/url';
 
-export type CrossrefClientService = ReturnType<typeof createCrossrefClient>;
+type CrossrefClientService = ReturnType<typeof createCrossrefClient>;
 
 /**
  * Scholarly literature clients (ADR-028/031). Cached on the user's configured
@@ -43,7 +44,7 @@ export interface LiteratureServices {
   crossref: CrossrefClientService;
 }
 
-export interface LiteratureClientFactories {
+interface LiteratureClientFactories {
   pubmed?: (config: LiteratureClientConfig) => PubMedClient;
   openalex?: (config: LiteratureClientConfig) => OpenAlexClient;
   crossref?: (config: LiteratureClientConfig) => CrossrefClientService;
@@ -63,28 +64,10 @@ export interface Services {
 /** jsdom/browser fallback so tests and dev tools need zero setup. */
 const BROWSER_HOST: HostInfo = { available: false, host: 'unknown', platform: 'unknown' };
 
-const KB_HTTPS_URL = 'https://localhost:11436';
-const KB_HTTP_URL = 'http://127.0.0.1:11436';
-
-function alternateKbLoopbackUrl(configuredUrl: string): string | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(configuredUrl);
-  } catch {
-    return null;
-  }
-  const isLoopback = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-  if (
-    !isLoopback ||
-    parsed.port !== '11436' ||
-    (parsed.pathname !== '/' && parsed.pathname !== '')
-  ) {
-    return null;
-  }
-  if (parsed.protocol === 'https:') return KB_HTTP_URL;
-  if (parsed.protocol === 'http:') return KB_HTTPS_URL;
-  return null;
-}
+const KB_LOOPBACK_PAIR = {
+  httpUrl: 'http://127.0.0.1:11436',
+  httpsUrl: 'https://localhost:11436',
+} as const;
 
 /**
  * OllamaClient façade that resolves the base URL from the settings store on
@@ -160,7 +143,7 @@ export function createSettingsBoundKbClient(
         return await client(configured).health(signal);
       } catch (error) {
         if (signal?.aborted === true) throw error;
-        const fallback = alternateKbLoopbackUrl(configured);
+        const fallback = alternateLoopbackUrl(configured, KB_LOOPBACK_PAIR);
         if (fallback === null || fallback === configured) throw error;
         const viaFallback = await client(fallback)
           .health(signal)
@@ -227,7 +210,7 @@ export function createSettingsBoundLiteratureServices(
   };
 }
 
-export function createDefaultServices(hostInfo: HostInfo): Services {
+function createDefaultServices(hostInfo: HostInfo): Services {
   return {
     office: createOfficeService(hostInfo),
     ollama: createSettingsBoundOllamaClient(),

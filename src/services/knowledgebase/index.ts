@@ -4,3 +4,4 @@
  */
 export type { HttpTransport, KnowledgeBaseClient, KnowledgeBaseClientConfig } from './client.types';
 export { createKnowledgeBaseClient } from './client';
+export { ChunkSchema } from './schemas';

@@ -1,8 +1,6 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement, ReactNode } from 'react';
+import { renderWithProviders } from '../../../../tests/renderWithProviders';
 import { initServices, setServices } from '../../../app/services';
 import type { HostInfo } from '../../../services/office';
 import type { OllamaClient, OllamaModel } from '../../../services/ollama';
@@ -49,17 +47,8 @@ const stubClient = (overrides: Partial<OllamaClient> = {}): OllamaClient => ({
   ...overrides,
 });
 
-function wrap(children: ReactNode): ReactElement {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return (
-    <FluentProvider theme={webLightTheme}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    </FluentProvider>
-  );
-}
-
 const renderPanel = (platform: HostInfo['platform'] = 'PC'): void => {
-  render(wrap(<SettingsPanel platform={platform} />));
+  renderWithProviders(<SettingsPanel platform={platform} />);
 };
 
 beforeEach(() => {
@@ -232,7 +221,7 @@ describe('SettingsPanel', () => {
     // Fluent Input rendered blank even though the store held the value — the
     // seed box was the visible symptom, but the URL field blanked identically.
     const user = userEvent.setup();
-    const first = render(wrap(<SettingsPanel platform="PC" />));
+    const first = renderWithProviders(<SettingsPanel platform="PC" />);
 
     const url = screen.getByRole('textbox', { name: /Ollama server URL/ });
     await user.clear(url);
@@ -252,7 +241,7 @@ describe('SettingsPanel', () => {
 
     // Navigate away and back.
     first.unmount();
-    render(wrap(<SettingsPanel platform="PC" />));
+    renderWithProviders(<SettingsPanel platform="PC" />);
 
     expect(screen.getByRole('textbox', { name: /Ollama server URL/ })).toHaveValue(
       'https://box.local:11435',
@@ -264,7 +253,7 @@ describe('SettingsPanel', () => {
   it('a blank seed round-trips as random (null) and stays blank on remount', async () => {
     const user = userEvent.setup();
     useSettingsStore.getState().setSettings({ seed: 99 });
-    const first = render(wrap(<SettingsPanel platform="PC" />));
+    const first = renderWithProviders(<SettingsPanel platform="PC" />);
 
     await openGeneration(user);
 
@@ -277,7 +266,7 @@ describe('SettingsPanel', () => {
     });
 
     first.unmount();
-    render(wrap(<SettingsPanel platform="PC" />));
+    renderWithProviders(<SettingsPanel platform="PC" />);
     await openGeneration(user);
     expect(screen.getByRole('textbox', { name: /Seed/ })).toHaveValue('');
   });

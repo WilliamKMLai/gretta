@@ -156,27 +156,6 @@ export function describeCredibility(
     });
   }
 
-  if (openAlex.citedByCount !== null) {
-    /*
-     * The raw count, shown because researchers read it directly — it is a
-     * common first-pass filter for how much a paper has been engaged with.
-     *
-     * Displayed, never ranked on (ADR-029). A raw count rewards age: a 2015
-     * paper has had a decade to accumulate what a 2025 one has had months for,
-     * so sorting by it would bury exactly the recent work a "recent advances"
-     * passage is looking for. The percentile badge below is the age-adjusted
-     * companion, and it is the one to compare across years.
-     */
-    badges.push({
-      id: 'citations',
-      label: `${openAlex.citedByCount.toLocaleString()} citations`,
-      detail:
-        'Total citations recorded by OpenAlex. Compare only within a publication ' +
-        'year — older papers have had longer to accumulate them.',
-      tone: 'neutral',
-    });
-  }
-
   if (openAlex.fwci !== null) {
     badges.push({
       id: 'fwci',
@@ -308,15 +287,4 @@ export function assessUpdates(status: UpdateStatus): UpdateAssessment {
     reinstatements,
     standsRetracted: undatedEither ? false : latestBlocking > latestClearing,
   };
-}
-
-/**
- * Whether the absence of warnings can be presented as reassurance. It cannot
- * unless the check actually ran — and even then only for retractions, because
- * Crossref states that its expression-of-concern and correction coverage is
- * less comprehensive than its retraction coverage. So a clean result is
- * reported as "no retraction found", never as "this paper is fine".
- */
-export function canReportClear(status: UpdateStatus): boolean {
-  return status.checked;
 }

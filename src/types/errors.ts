@@ -141,7 +141,7 @@ export class LiteratureError extends Error {
 export type AppError =
   OfficeError | OllamaError | StreamError | StorageError | KbError | LiteratureError;
 
-export function isAppError(value: unknown): value is AppError {
+function isAppError(value: unknown): value is AppError {
   return (
     value instanceof OfficeError ||
     value instanceof OllamaError ||
@@ -191,7 +191,7 @@ export function describeOllamaError(
       if (isMacProxyEndpoint(context.url)) {
         return {
           title: "GRETTA's Mac HTTPS proxy isn't reachable",
-          body: 'Start it with `pnpm start` (`pnpm dev:mac`) or `pnpm proxy`, or run `pnpm certs:install` if the certificate is not trusted.',
+          body: 'Start it with `pnpm start` or `pnpm proxy`, or run `pnpm certs:install` if the certificate is not trusted.',
         };
       }
       if (context.isMac && context.url.startsWith('http://')) {

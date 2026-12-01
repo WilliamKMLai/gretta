@@ -179,7 +179,7 @@ beforeEach(() => {
   useAttachmentsStore.getState().clear();
   useStreamStore.getState().reset();
   useHistoryStore.setState({ records: [], activeRecordId: null });
-  useKnowledgeBaseStore.setState({ boundCollectionIds: [], bindingLoaded: false, progress: {} });
+  useKnowledgeBaseStore.setState({ boundCollectionIds: [], bindingLoaded: false });
   useSettingsStore.getState().resetSettings();
   toastSpies.success.mockClear();
   toastSpies.error.mockClear();
@@ -410,7 +410,6 @@ describe('useGeneration — requirements (§11.1: checked before the machine sta
       await result.current.generate(
         baseInput({
           images: ['RklHX0JBU0U2NA=='],
-          visionModel: 'qwen2.5vl:7b',
           model: 'qwen2.5vl:7b',
         }),
       );
@@ -431,7 +430,6 @@ describe('useGeneration — requirements (§11.1: checked before the machine sta
           draft: 'Critique this figure',
           contextSource: 'selection',
           images: ['RklHX0JBU0U2NA=='],
-          visionModel: 'qwen2.5vl:7b',
           model: 'qwen2.5vl:7b',
         }),
       );
@@ -757,12 +755,23 @@ describe('useGeneration — free prompts, settings, and post-actions', () => {
 });
 
 describe('useGeneration — non-vision resilience and runtime fallback', () => {
-  it('allows typed free prompts with hasSkippedSelectionImage on figure-only selections without empty selection header', async () => {
+  it('allows typed free prompts with staged selection figures on text-only models without empty selection header and reads selection once', async () => {
     const { client, calls } = makeClient(scripted([token('Text-only reply'), done()]));
-    const { office } = makeOffice({
-      getSelection: vi.fn(() => Promise.resolve({ text: '\u0001', isEmpty: false })),
-    });
+    const getSelection = vi.fn(() => Promise.resolve({ text: '\u0001', isEmpty: false }));
+    const { office } = makeOffice({ getSelection });
     setServices({ ollama: client, office, clipboard: makeClipboard().clipboard });
+
+    useAttachmentsStore.getState().add([
+      {
+        id: 'sel-fig-1',
+        name: 'Figure 1',
+        dataBase64: 'RklHX0JBU0U2NA==',
+        width: 32,
+        height: 32,
+        bytes: 12,
+        source: 'selection',
+      },
+    ]);
 
     const { result } = renderHook(() => useGeneration());
     await act(async () => {
@@ -772,12 +781,15 @@ describe('useGeneration — non-vision resilience and runtime fallback', () => {
           draft: 'What statistical test fits a dose-response curve?',
           contextSource: 'selection',
           model: 'llama3.1:8b',
-          hasSkippedSelectionImage: true,
         }),
       );
     });
 
+    expect(getSelection).toHaveBeenCalledTimes(1);
     expect(toastSpies.error).not.toHaveBeenCalled();
+    expect(toastSpies.info).toHaveBeenCalledWith(
+      "llama3.1:8b can't read images — answering without the figure.",
+    );
     expect(useStreamStore.getState().status).toBe('completed');
     expect(useStreamStore.getState().text).toBe('Text-only reply');
     expect(useStreamStore.getState().imagesSkippedReason).toBe(
@@ -789,12 +801,24 @@ describe('useGeneration — non-vision resilience and runtime fallback', () => {
     ]);
   });
 
-  it('allows {{input}} templates and Refine runs with hasSkippedSelectionImage on figure-only selections', async () => {
+  it('allows {{input}} templates and Refine runs with staged selection figures on figure-only selections', async () => {
     const { client, calls } = makeClient(scripted([token('Refined text-only'), done()]));
     const { office } = makeOffice({
       getSelection: vi.fn(() => Promise.resolve({ text: '\u0001', isEmpty: false })),
     });
     setServices({ ollama: client, office, clipboard: makeClipboard().clipboard });
+
+    useAttachmentsStore.getState().add([
+      {
+        id: 'sel-fig-2',
+        name: 'Figure 1',
+        dataBase64: 'RklHX0JBU0U2NA==',
+        width: 32,
+        height: 32,
+        bytes: 12,
+        source: 'selection',
+      },
+    ]);
 
     const inputTemplate: PromptTemplate = {
       ...template,
@@ -811,7 +835,6 @@ describe('useGeneration — non-vision resilience and runtime fallback', () => {
           draft: 'Summarize the experimental setup',
           contextSource: 'selection',
           model: 'llama3.1:8b',
-          hasSkippedSelectionImage: true,
         }),
       );
     });
@@ -831,7 +854,6 @@ describe('useGeneration — non-vision resilience and runtime fallback', () => {
           contextSource: 'selection',
           model: 'llama3.1:8b',
           priorResult: 'Previous draft prose.',
-          hasSkippedSelectionImage: true,
         }),
       );
     });
@@ -848,7 +870,7 @@ describe('useGeneration — non-vision resilience and runtime fallback', () => {
     );
   });
 
-  it('skips KB figure pixels without swapping models and sets imagesSkippedReason when visionModel is null', async () => {
+  it('skips KB figure pixels without swapping models and sets imagesSkippedReason when no vision model is selected', async () => {
     const { client, calls } = makeClient(scripted([token('Grounded text-only'), done()]));
     const { office } = makeOffice({
       getDocumentSetting: vi.fn((key: string) =>
@@ -889,7 +911,6 @@ describe('useGeneration — non-vision resilience and runtime fallback', () => {
           draft: 'What does Figure 2 report?',
           contextSource: 'none',
           model: 'llama3.1:8b',
-          visionModel: null,
         }),
       );
     });
@@ -953,7 +974,6 @@ describe('useGeneration — non-vision resilience and runtime fallback', () => {
           contextSource: 'selection',
           model: 'qwen-local-safetensors',
           images: ['RklHX0JBU0U2NA=='],
-          visionModel: 'qwen-local-safetensors',
         }),
       );
     });
@@ -1022,7 +1042,6 @@ describe('useGeneration — non-vision resilience and runtime fallback', () => {
           contextSource: 'selection',
           model: 'qwen-local-safetensors',
           images: ['RklHX0JBU0U2NA=='],
-          visionModel: 'qwen-local-safetensors',
         }),
       );
     });

@@ -10,30 +10,12 @@ import { Dropdown, Option, Spinner, Text, makeStyles, tokens } from '@fluentui/r
 import { ModelPullControl } from '../../../components/ModelPullControl';
 import { useModelPull } from '../../../hooks/useModelPull';
 import { useModels } from '../../../hooks/useOllamaQueries';
+import {
+  RECOMMENDED_CHAT_MODEL,
+  RECOMMENDED_CHAT_MODEL_SIZE,
+  looksLikeEmbeddingModel,
+} from '../../../utils/models';
 import { useSettingsStore } from '../../settings';
-
-const RECOMMENDED_CHAT_MODEL = 'llama3.1:8b';
-const RECOMMENDED_CHAT_MODEL_SIZE = '~4.7 GB';
-
-/**
- * Embedding-only model substrings (matching features/knowledgebase/embeddingModels.ts;
- * kept local so features/ai stays decoupled from features/knowledgebase internals).
- */
-const EMBEDDING_HINTS = [
-  'embed',
-  'bge',
-  'gte-',
-  'e5-',
-  'minilm',
-  'nomic',
-  'mxbai',
-  'snowflake-arctic',
-] as const;
-
-function looksLikeEmbeddingModel(name: string): boolean {
-  const lower = name.toLowerCase();
-  return EMBEDDING_HINTS.some((hint) => lower.includes(hint));
-}
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS, minWidth: 0 },
@@ -111,14 +93,7 @@ export function ModelPicker(): ReactElement {
         <ModelPullControl
           modelName={RECOMMENDED_CHAT_MODEL}
           sizeHint={RECOMMENDED_CHAT_MODEL_SIZE}
-          isPulling={pull.isPulling}
-          status={pull.status}
-          completed={pull.completed}
-          total={pull.total}
-          fraction={pull.fraction}
-          error={pull.error}
-          onStart={pull.startPull}
-          onCancel={pull.cancelPull}
+          pull={pull}
         />
       ) : null}
     </div>

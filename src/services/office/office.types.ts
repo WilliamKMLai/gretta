@@ -44,12 +44,6 @@ export interface SelectedImages {
 }
 
 /**
- * Semantic highlight palette exposed to features; the Phase 3 implementation
- * maps these to concrete Word highlight color values. `none` clears highlighting.
- */
-export type HighlightColor = 'yellow' | 'green' | 'pink' | 'none';
-
-/**
  * Typed facade over the Word JavaScript API.
  *
  * Implementations must:
@@ -136,9 +130,6 @@ export interface OfficeService {
    * `OfficeError` on older hosts so the UI can disable the action up front.
    */
   createComment(text: string): Promise<void>;
-
-  /** Applies (or clears, with `none`) a highlight on the current selection. */
-  highlightSelection(color?: HighlightColor): Promise<void>;
 
   /**
    * Current Word UI theme, for the `'office'` theme preference (ADR-013b).

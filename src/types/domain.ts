@@ -85,7 +85,12 @@ export interface GenerationRecord {
    * storing the head of it plus the true length keeps a record recognisable
    * without letting one generation crowd out two hundred others.
    */
-  contextExcerpt?: ContextExcerpt;
+  contextExcerpt?: {
+    /** The opening of the captured text, trimmed to `CONTEXT_EXCERPT_CHARS`. */
+    text: string;
+    /** Length of the original capture, so truncation is visible rather than silent. */
+    totalChars: number;
+  };
   /** Generation metadata; absent when the run never completed. */
   stats?: GenerationStats;
   /** Knowledge-base excerpts that fed this run, for citation (ADR-020). */
@@ -96,14 +101,6 @@ export interface GenerationRecord {
 
 /** Document context variables a prompt template can interpolate. */
 export type PromptContextVar = 'selection' | 'paragraph' | 'document' | 'input';
-
-/** A truncated record of the document text a generation drew on. */
-export interface ContextExcerpt {
-  /** The opening of the captured text, trimmed to `CONTEXT_EXCERPT_CHARS`. */
-  text: string;
-  /** Length of the original capture, so truncation is visible rather than silent. */
-  totalChars: number;
-}
 
 /** What feeds the prompt's document-context slot; `'none'` = prompt text only. */
 export type ContextSource = 'none' | Exclude<PromptContextVar, 'input'>;

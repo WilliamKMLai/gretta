@@ -1,7 +1,6 @@
 /**
  * Generation settings (ROADMAP Phase 9): temperature, top P, top K, context
- * length, seed. Control bounds come from LIMITS, the same constants the Zod
- * field schemas use, so the slider can't offer a value the schema rejects.
+ * length, seed. Control bounds come from LIMITS.
  *
  * Commit rule (ADR-016): constrained controls — slider, spin button — commit
  * on change, because they cannot express an out-of-range value. Free-text
@@ -19,8 +18,9 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import type { SpinButtonOnChangeData } from '@fluentui/react-components';
-import { LIMITS } from '../settings.schema';
-import type { UseSettingsFormResult } from '../useSettingsForm';
+import { LIMITS, seedFieldSchema } from '../settings.schema';
+import { useSettingsStore } from '../settings.store';
+import { useBufferedInput } from '../useBufferedInput';
 
 const useStyles = makeStyles({
   section: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
@@ -29,36 +29,46 @@ const useStyles = makeStyles({
   sliderValue: { minWidth: '36px', textAlign: 'right' },
 });
 
-/** SpinButton reports either a number or the typed display string. */
-function spinValue(data: SpinButtonOnChangeData): number | null {
-  if (typeof data.value === 'number') return data.value;
-  if (data.displayValue !== undefined) {
+/** SpinButton reports either a number or the typed display string; rejects out-of-range edits. */
+function spinValue(
+  data: SpinButtonOnChangeData,
+  bounds: { min: number; max: number },
+): number | null {
+  let raw: number | null = null;
+  if (typeof data.value === 'number') {
+    raw = data.value;
+  } else if (data.displayValue !== undefined) {
     const parsed = Number(data.displayValue);
-    if (Number.isFinite(parsed)) return Math.round(parsed);
+    if (Number.isFinite(parsed)) raw = Math.round(parsed);
   }
-  return null;
+  if (raw === null || !Number.isInteger(raw) || raw < bounds.min || raw > bounds.max) {
+    return null;
+  }
+  return raw;
 }
 
-export function GenerationSection({
-  form,
-  commit,
-  setAndCommit,
-}: UseSettingsFormResult): ReactElement {
+export function GenerationSection(): ReactElement {
   const styles = useStyles();
-  const {
-    formState: { errors },
-    setValue,
-    watch,
-  } = form;
+  const temperature = useSettingsStore((state) => state.temperature);
+  const topP = useSettingsStore((state) => state.topP);
+  const topK = useSettingsStore((state) => state.topK);
+  const contextLength = useSettingsStore((state) => state.contextLength);
+  const responseReservePct = useSettingsStore((state) => state.responseReservePct);
+  const seed = useSettingsStore((state) => state.seed);
+  const setSettings = useSettingsStore((state) => state.setSettings);
 
-  const temperature = watch('temperature');
-  const topP = watch('topP');
+  const seedInput = useBufferedInput({
+    storeValue: seed,
+    schema: seedFieldSchema,
+    onCommit: (nextSeed) => {
+      setSettings({ seed: nextSeed });
+    },
+  });
 
   return (
     <div className={styles.section}>
       <Field
         label={`Temperature — ${temperature.toFixed(1)}`}
-        validationMessage={errors.temperature?.message ?? null}
         hint="Lower is more literal and repeatable; higher gives the model more room."
       >
         <div className={styles.sliderRow}>
@@ -69,7 +79,7 @@ export function GenerationSection({
             step={LIMITS.temperature.step}
             value={temperature}
             onChange={(_, data) => {
-              setAndCommit('temperature', Math.round(data.value * 10) / 10);
+              setSettings({ temperature: Math.round(data.value * 10) / 10 });
             }}
             aria-label="Temperature"
           />
@@ -79,7 +89,7 @@ export function GenerationSection({
         </div>
       </Field>
 
-      <Field label={`Top P — ${topP.toFixed(2)}`} validationMessage={errors.topP?.message ?? null}>
+      <Field label={`Top P — ${topP.toFixed(2)}`}>
         <div className={styles.sliderRow}>
           <Slider
             className={styles.slider}
@@ -88,7 +98,7 @@ export function GenerationSection({
             step={LIMITS.topP.step}
             value={topP}
             onChange={(_, data) => {
-              setAndCommit('topP', Math.round(data.value * 100) / 100);
+              setSettings({ topP: Math.round(data.value * 100) / 100 });
             }}
             aria-label="Top P"
           />
@@ -98,72 +108,61 @@ export function GenerationSection({
         </div>
       </Field>
 
-      <Field label="Top K" validationMessage={errors.topK?.message ?? null}>
+      <Field label="Top K">
         <SpinButton
           min={LIMITS.topK.min}
           max={LIMITS.topK.max}
           step={LIMITS.topK.step}
-          value={watch('topK')}
+          value={topK}
           onChange={(_, data) => {
-            const value = spinValue(data);
-            if (value !== null) setAndCommit('topK', value);
+            const value = spinValue(data, LIMITS.topK);
+            if (value !== null) setSettings({ topK: value });
           }}
         />
       </Field>
 
-      <Field
-        label="Context length (tokens)"
-        validationMessage={errors.contextLength?.message ?? null}
-        hint="Ollama num_ctx; higher uses more RAM."
-      >
+      <Field label="Context length (tokens)" hint="Ollama num_ctx; higher uses more RAM.">
         <SpinButton
           min={LIMITS.contextLength.min}
           max={LIMITS.contextLength.max}
           step={LIMITS.contextLength.step}
-          value={watch('contextLength')}
+          value={contextLength}
           onChange={(_, data) => {
-            const value = spinValue(data);
-            if (value !== null) setAndCommit('contextLength', value);
+            const value = spinValue(data, LIMITS.contextLength);
+            if (value !== null) setSettings({ contextLength: value });
           }}
         />
       </Field>
 
       <Field
         label="Reserved for the reply (%)"
-        validationMessage={errors.responseReservePct?.message ?? null}
         hint="The context length covers the prompt and the reply together. This share is held back so a long prompt cannot crowd out the answer."
       >
         <SpinButton
-          min={5}
-          max={60}
-          step={5}
-          value={watch('responseReservePct')}
+          min={LIMITS.responseReservePct.min}
+          max={LIMITS.responseReservePct.max}
+          step={LIMITS.responseReservePct.step}
+          value={responseReservePct}
           onChange={(_, data) => {
-            const value = spinValue(data);
-            if (value !== null) setAndCommit('responseReservePct', value);
+            const value = spinValue(data, LIMITS.responseReservePct);
+            if (value !== null) setSettings({ responseReservePct: value });
           }}
         />
       </Field>
 
       <Field
         label="Seed"
-        validationMessage={errors.seed?.message ?? null}
+        validationMessage={seedInput.error}
         hint="Blank = random each time. A fixed seed makes repeat runs more consistent but does not guarantee identical output — the first run after a model loads often differs, and parallel math, hardware, quantization, or an Ollama/llama.cpp update can all change the result."
       >
         <Input
           type="text"
           inputMode="numeric"
           placeholder="Random"
-          value={watch('seed')}
-          onChange={(_, data) => {
-            setValue('seed', data.value, { shouldValidate: true });
-          }}
-          onBlur={() => {
-            commit('seed');
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') commit('seed');
-          }}
+          value={seedInput.value}
+          onChange={seedInput.onChange}
+          onBlur={seedInput.onBlur}
+          onKeyDown={seedInput.onKeyDown}
         />
       </Field>
     </div>

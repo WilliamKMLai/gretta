@@ -2,12 +2,10 @@
  * Panel tests focused on the scope question the UI has to answer: what does
  * ticking the box actually do, and to what? (ADR-020)
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderWithProviders } from '../../../../tests/renderWithProviders';
 import { getServices, setServices } from '../../../app/services';
 import { MockOfficeService } from '../../../services/office';
 import type { KnowledgeBaseClient } from '../../../services/knowledgebase';
@@ -54,15 +52,6 @@ const stubKb = (overrides: Partial<KnowledgeBaseClient> = {}): KnowledgeBaseClie
   ...overrides,
 });
 
-function wrap(children: ReactNode): ReactElement {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return (
-    <FluentProvider theme={webLightTheme}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    </FluentProvider>
-  );
-}
-
 const stubOllama = (): OllamaClient =>
   ({
     listModels: () =>
@@ -87,7 +76,7 @@ const stubOllama = (): OllamaClient =>
 
 beforeEach(() => {
   setServices({ kb: stubKb(), office: new MockOfficeService({}), ollama: stubOllama() });
-  useKnowledgeBaseStore.setState({ boundCollectionIds: [], bindingLoaded: false, progress: {} });
+  useKnowledgeBaseStore.setState({ boundCollectionIds: [], bindingLoaded: false });
   useSettingsStore.setState({ kbEnabled: true, defaultEmbeddingModel: 'nomic-embed-text' });
   toastSpies.error.mockClear();
   toastSpies.info.mockClear();
@@ -96,13 +85,13 @@ beforeEach(() => {
 
 describe('KnowledgeBasePanel', () => {
   it('labels the binding control by what it affects, not by the collection name', async () => {
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     const checkbox = await screen.findByRole('checkbox', { name: /use in this document/i });
     expect(checkbox).toBeInTheDocument();
   });
 
   it('separates document scope from global collection scope with semantic headings', async () => {
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     expect(
       await screen.findByRole('heading', { level: 2, name: 'This document' }),
     ).toBeInTheDocument();
@@ -112,20 +101,20 @@ describe('KnowledgeBasePanel', () => {
   });
 
   it('says in words that nothing is used when the document is unbound', async () => {
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     expect(await screen.findByText(/not using any knowledge base/i)).toBeInTheDocument();
   });
 
   it('names the collections in use once the document is bound', async () => {
     await getServices().office.setDocumentSetting(KB_BINDING_KEY, JSON.stringify(['refs']));
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     await waitFor(() => {
       expect(screen.getByText(/using reference library/i)).toBeInTheDocument();
     });
   });
 
   it('binds the open document when the box is ticked, and says so', async () => {
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     const checkbox = await screen.findByRole('checkbox', { name: /use in this document/i });
     await waitFor(() => {
       expect(checkbox).toBeEnabled();
@@ -140,7 +129,7 @@ describe('KnowledgeBasePanel', () => {
   });
 
   it('explains that the choice is stored in the document', async () => {
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     expect(await screen.findByText(/saved inside the document/i)).toBeInTheDocument();
   });
 
@@ -148,13 +137,13 @@ describe('KnowledgeBasePanel', () => {
     setServices({
       kb: stubKb({ health: () => Promise.reject(new Error('offline')) }),
     });
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     expect(await screen.findByText(/companion not running/i)).toBeInTheDocument();
   });
 
   it('prompts to enable the feature when it is switched off', async () => {
     useSettingsStore.setState({ kbEnabled: false });
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     // awaited so the binding effect settles inside the test (no act warning)
     expect(await screen.findByText(/knowledge base is off/i)).toBeInTheDocument();
   });
@@ -162,7 +151,7 @@ describe('KnowledgeBasePanel', () => {
   it('requires confirmation before deleting, and does not delete on cancel', async () => {
     const deleteCollection = vi.fn(() => Promise.resolve());
     setServices({ kb: stubKb({ deleteCollection }) });
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
 
     await userEvent.click(await screen.findByRole('button', { name: /delete reference library/i }));
     expect(await screen.findByText(/delete “reference library”\?/i)).toBeInTheDocument();
@@ -175,7 +164,7 @@ describe('KnowledgeBasePanel', () => {
   it('deletes only after the confirmation is accepted', async () => {
     const deleteCollection = vi.fn(() => Promise.resolve());
     setServices({ kb: stubKb({ deleteCollection }) });
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
 
     await userEvent.click(await screen.findByRole('button', { name: /delete reference library/i }));
     await userEvent.click(await screen.findByRole('button', { name: /delete collection/i }));
@@ -185,7 +174,7 @@ describe('KnowledgeBasePanel', () => {
   });
 
   it('says what deleting will and will not touch', async () => {
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     await userEvent.click(await screen.findByRole('button', { name: /delete reference library/i }));
     expect(await screen.findByText(/your files are not touched/i)).toBeInTheDocument();
   });
@@ -193,7 +182,7 @@ describe('KnowledgeBasePanel', () => {
   it('edits a collection while preserving its id, so bindings survive a rename', async () => {
     const upsertCollection = vi.fn(() => Promise.resolve(collection));
     setServices({ kb: stubKb({ upsertCollection }) });
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
 
     await userEvent.click(await screen.findByRole('button', { name: /edit reference library/i }));
     const nameBox = await screen.findByDisplayValue('Reference library');
@@ -209,7 +198,7 @@ describe('KnowledgeBasePanel', () => {
   });
 
   it('warns that changing the embedding model forces a re-index', async () => {
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     await userEvent.click(await screen.findByRole('button', { name: /edit reference library/i }));
     const select = await screen.findByRole('combobox');
     await userEvent.selectOptions(select, 'mxbai-embed-large');
@@ -225,7 +214,7 @@ describe('KnowledgeBasePanel', () => {
     // The panel's job once a knowledge base is set up is showing what is in
     // it; the add form is occasional and should not cost that space on every
     // visit.
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     const header = await screen.findByRole('button', { name: /add a collection/i });
     expect(header).toHaveAttribute('aria-expanded', 'false');
   });
@@ -234,13 +223,13 @@ describe('KnowledgeBasePanel', () => {
     // Adding one is then the only thing to do, and hiding the sole available
     // action behind a click is the opposite of decluttering.
     setServices({ kb: stubKb({ listCollections: () => Promise.resolve([]) }) });
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     const header = await screen.findByRole('button', { name: /add a collection/i });
     expect(header).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('opens the add form when its header is clicked', async () => {
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     const header = await screen.findByRole('button', { name: /add a collection/i });
     await userEvent.click(header);
     expect(header).toHaveAttribute('aria-expanded', 'true');
@@ -250,7 +239,7 @@ describe('KnowledgeBasePanel', () => {
     // Rendered with no collections so the form is open — this is about what
     // the form says, not about whether it is showing.
     setServices({ kb: stubKb({ listCollections: () => Promise.resolve([]) }) });
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     expect(await screen.findByText(/name and folder are required/i)).toBeInTheDocument();
     expect(screen.getByText(/give the collection a name/i)).toBeInTheDocument();
     expect(screen.getByText(/paste the absolute path/i)).toBeInTheDocument();
@@ -258,7 +247,7 @@ describe('KnowledgeBasePanel', () => {
   });
 
   it('reports per-collection statistics', async () => {
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     expect(await screen.findByText('12 files')).toBeInTheDocument();
     expect(screen.getByText('300 excerpts')).toBeInTheDocument();
     expect(screen.getByText('Ready to search')).toBeInTheDocument();
@@ -270,14 +259,14 @@ describe('KnowledgeBasePanel', () => {
       KB_BINDING_KEY,
       JSON.stringify(['refs', 'lab-protocols']),
     );
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     expect(await screen.findByText(/not on this computer/i)).toBeInTheDocument();
     expect(screen.getByText(/lab-protocols/)).toBeInTheDocument();
   });
 
   it('says nothing about missing collections when every binding resolves', async () => {
     await getServices().office.setDocumentSetting(KB_BINDING_KEY, JSON.stringify(['refs']));
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     await waitFor(() => {
       expect(screen.getByText(/using reference library/i)).toBeInTheDocument();
     });
@@ -285,12 +274,12 @@ describe('KnowledgeBasePanel', () => {
   });
 
   it('explains that collections are matched by name across computers', async () => {
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     expect(await screen.findByText(/matched by name/i)).toBeInTheDocument();
   });
 
   it('shows capacity against the fast-search limit', async () => {
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     expect(await screen.findByText(/% of 30,000/)).toBeInTheDocument();
   });
 
@@ -300,7 +289,7 @@ describe('KnowledgeBasePanel', () => {
       /* deliberately never resolves */
     });
     vi.spyOn(getServices().office, 'getDocumentSetting').mockReturnValue(pending);
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
     const checkbox = await screen.findByRole('checkbox', { name: /use in this document/i });
     expect(checkbox).toBeDisabled();
   });
@@ -310,7 +299,7 @@ describe('KnowledgeBasePanel', () => {
     setServices({
       kb: stubKb({ listCollections: () => Promise.resolve([]), upsertCollection }),
     });
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
 
     const nameInput = await screen.findByPlaceholderText('Reference library');
     const folderInput = screen.getByPlaceholderText('/Users/you/Documents/References');
@@ -329,52 +318,69 @@ describe('KnowledgeBasePanel', () => {
   });
 
   it('validates folder paths in CollectionEditor and blocks relative or ~ paths', async () => {
-    render(wrap(<KnowledgeBasePanel />));
-    await userEvent.click(await screen.findByRole('button', { name: /edit reference library/i }));
+    const user = userEvent.setup();
+    renderWithProviders(<KnowledgeBasePanel />);
+    await user.click(await screen.findByRole('button', { name: /edit reference library/i }));
 
     const foldersBox = await screen.findByDisplayValue('/Users/me/Refs');
-    await userEvent.clear(foldersBox);
-    await userEvent.type(foldersBox, '~/Refs');
+    await user.clear(foldersBox);
+    await user.type(foldersBox, '~/Refs');
 
     expect(await screen.findByText(/expand ~ to your full home folder path/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^save$/i })).toBeDisabled();
   });
 
-  it('toasts companion errors on add, save (keeping editor open), reindex, and delete', async () => {
+  it('toasts companion errors on add and save (keeping editor open)', async () => {
+    const user = userEvent.setup();
     const upsertCollection = vi
       .fn()
       .mockRejectedValueOnce(new Error('Folder does not exist'))
       .mockRejectedValueOnce(new Error('Permission denied'));
-    const reindexCollection = vi.fn(() => Promise.reject(new Error('Companion busy')));
-    const deleteCollection = vi.fn(() => Promise.reject(new Error('SQLite locked')));
     setServices({
-      kb: stubKb({ upsertCollection, reindexCollection, deleteCollection }),
+      kb: stubKb({ upsertCollection }),
     });
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /add a collection/i }));
-    await userEvent.type(screen.getByPlaceholderText('Reference library'), 'New refs');
-    await userEvent.type(screen.getByPlaceholderText('/Users/you/Documents/References'), '/tmp/x');
-    await userEvent.click(screen.getByRole('button', { name: /add collection/i }));
+    await user.click(await screen.findByRole('button', { name: /add a collection/i }));
+    await user.type(screen.getByPlaceholderText('Reference library'), 'New refs');
+    await user.type(screen.getByPlaceholderText('/Users/you/Documents/References'), '/tmp/x');
+    await user.click(screen.getByRole('button', { name: /add collection/i }));
     await waitFor(() => {
       expect(toastSpies.error).toHaveBeenCalledWith('Folder does not exist');
     });
 
-    await userEvent.click(screen.getByRole('button', { name: /edit reference library/i }));
-    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await user.click(screen.getByRole('button', { name: /edit reference library/i }));
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => {
       expect(toastSpies.error).toHaveBeenCalledWith('Permission denied');
     });
     expect(screen.getByDisplayValue('Reference library')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+  });
 
-    await userEvent.click(screen.getByRole('button', { name: /re-index reference library/i }));
+  it('toasts companion errors on reindex', async () => {
+    const user = userEvent.setup();
+    const reindexCollection = vi.fn(() => Promise.reject(new Error('Companion busy')));
+    setServices({
+      kb: stubKb({ reindexCollection }),
+    });
+    renderWithProviders(<KnowledgeBasePanel />);
+
+    await user.click(await screen.findByRole('button', { name: /re-index reference library/i }));
     await waitFor(() => {
       expect(toastSpies.error).toHaveBeenCalledWith('Companion busy');
     });
+  });
 
-    await userEvent.click(screen.getByRole('button', { name: /delete reference library/i }));
-    await userEvent.click(await screen.findByRole('button', { name: /delete collection/i }));
+  it('toasts companion errors on delete', async () => {
+    const user = userEvent.setup();
+    const deleteCollection = vi.fn(() => Promise.reject(new Error('SQLite locked')));
+    setServices({
+      kb: stubKb({ deleteCollection }),
+    });
+    renderWithProviders(<KnowledgeBasePanel />);
+
+    await user.click(await screen.findByRole('button', { name: /delete reference library/i }));
+    await user.click(await screen.findByRole('button', { name: /delete collection/i }));
     await waitFor(() => {
       expect(toastSpies.error).toHaveBeenCalledWith('SQLite locked');
     });
@@ -409,7 +415,7 @@ describe('KnowledgeBasePanel', () => {
       } as unknown as OllamaClient,
     });
 
-    render(wrap(<KnowledgeBasePanel />));
+    renderWithProviders(<KnowledgeBasePanel />);
 
     const downloadBtn = await screen.findByRole('button', {
       name: 'Download nomic-embed-text:latest (~274 MB)',

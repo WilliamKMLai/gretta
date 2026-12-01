@@ -13,8 +13,9 @@
  * and a user who has deliberately pointed GRETTA at a remote Ollama keeps that
  * setting — the probe runs when the configured address fails, not before.
  */
+import { alternateLoopbackUrl } from '../../utils/url';
 
-/** The proxy `pnpm dev:mac` and `pnpm proxy` start. */
+/** The proxy `pnpm start` and `pnpm proxy` start. */
 export const MAC_PROXY_URL = 'https://localhost:11435';
 
 /** Ollama's own default, which works everywhere except an HTTPS Mac pane. */
@@ -25,32 +26,6 @@ export interface ProbeResult {
   url: string | null;
   /** True when this differs from what was configured, so the caller can save it. */
   changed: boolean;
-}
-
-/**
- * Returns the alternate local loopback Ollama endpoint when `configuredUrl` is
- * one of GRETTA's two standard local addresses (`DIRECT_URL` ↔ `MAC_PROXY_URL`),
- * or `null` for any custom host/port so user-configured remote servers are
- * never rewritten.
- */
-function alternateLoopbackUrl(configuredUrl: string): string | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(configuredUrl);
-  } catch {
-    return null;
-  }
-  const isLoopback = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
-  if (!isLoopback || (parsed.pathname !== '/' && parsed.pathname !== '')) {
-    return null;
-  }
-  if (parsed.protocol === 'http:' && parsed.port === '11434') {
-    return MAC_PROXY_URL;
-  }
-  if (parsed.protocol === 'https:' && parsed.port === '11435') {
-    return DIRECT_URL;
-  }
-  return null;
 }
 
 /**
@@ -68,7 +43,10 @@ export async function findOllama(
 ): Promise<ProbeResult> {
   if (await probe(configuredUrl)) return { url: configuredUrl, changed: false };
 
-  const alternate = alternateLoopbackUrl(configuredUrl);
+  const alternate = alternateLoopbackUrl(configuredUrl, {
+    httpUrl: DIRECT_URL,
+    httpsUrl: MAC_PROXY_URL,
+  });
   if (alternate !== null && alternate !== configuredUrl && (await probe(alternate))) {
     return { url: alternate, changed: true };
   }

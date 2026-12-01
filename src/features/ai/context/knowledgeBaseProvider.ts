@@ -1,20 +1,21 @@
 /**
- * Knowledge-base context provider (ARCHITECTURE.md §16; DECISIONS.md ADR-020).
+ * Knowledge-base context retrieval (ARCHITECTURE.md §16; DECISIONS.md ADR-020).
  *
- * The RAG half of the pipeline: given the user's prompt and/or active document
- * selection/paragraph as a retrieval query, ask the companion for the top-k
- * chunks from the collections BOUND TO THE OPEN DOCUMENT, and return them as
- * one labeled block plus the provenance the response view cites.
+ * Given the user's prompt and/or active document selection/paragraph as a
+ * retrieval query, asks the companion for the top-k chunks from the
+ * collections BOUND TO THE OPEN DOCUMENT, bounded by `KB_QUERY_TIMEOUT_MS`.
  *
- * Everything here is best-effort by design. Disabled feature, no binding, a
- * companion that isn't running, an empty index — all return null, which the
- * runner drops silently so generation proceeds exactly as it would without RAG.
+ * Everything here is best-effort by design: a disabled feature, unbound
+ * document, offline/slow companion, or empty index yields `[]` so generation
+ * proceeds unchanged without RAG.
  */
 import { getServices } from '../../../app/services';
-import type { ContextBlock, ContextProvider, ContextRequest } from './provider';
+import type { PromptContextVar } from '../../../types/domain';
+import type { RetrievedChunk } from '../../../types/knowledgebase';
+import { formatChunkCitation } from '../../../utils/citations';
 
-/** Label shown above the injected block and in the sources list. */
-export const KB_BLOCK_LABEL = 'Excerpts from your knowledge base';
+/** Ceiling so a stalled companion cannot hold up generation. */
+export const KB_QUERY_TIMEOUT_MS = 4_000;
 
 /**
  * Maximum document-context characters appended to the retrieval query so local
@@ -22,31 +23,30 @@ export const KB_BLOCK_LABEL = 'Excerpts from your knowledge base';
  */
 export const MAX_QUERY_CONTEXT_CHARS = 1_200;
 
-export interface KnowledgeBaseProviderOptions {
-  /** Master switch (settings.kbEnabled). */
+export interface RetrievalQueryInput {
+  query: string;
+  vars: Readonly<Partial<Record<PromptContextVar, string>>>;
+}
+
+export interface RetrieveKnowledgeBaseInput extends RetrievalQueryInput {
+  /** Master switch (`settings.kbEnabled`). */
   enabled: boolean;
   /** Collections bound to the active document. */
-  collectionIds: string[];
+  collectionIds: readonly string[];
+  /** Cancels retrieval when the run is stopped. */
+  signal: AbortSignal;
   /** Chunks to retrieve; the companion's own default applies when omitted. */
   topK?: number | undefined;
+  /** Per-call timeout override (defaults to `KB_QUERY_TIMEOUT_MS`). */
+  timeoutMs?: number | undefined;
 }
 
 /**
- * The line that precedes retrieved excerpts.
+ * Single header + grounding preamble preceding retrieved excerpts.
  *
- * Made explicit after a user observed that GRETTA would answer "how many
- * elements are in the periodic table" with the knowledge base off and decline
- * with it on. Nothing instructed it to; a block of numbered, sourced excerpts
- * simply reads to most instruction-tuned models as "answer from these". The
- * behaviour was emergent, which meant it was also unguaranteed — a different
- * model could drop it without warning, and a user who had come to rely on
- * their own documents overriding general knowledge would never be told.
- *
- * It is worth having deliberately: a knowledge base often holds unpublished
- * work that should take precedence over whatever the model absorbed in
- * training. So the preference is stated, and the escape hatch with it — a model
- * that cannot answer from the excerpts should say so rather than quietly
- * falling back, because silently mixing the two is the failure this prevents.
+ * A knowledge base often holds unpublished work that should take precedence
+ * over whatever the model absorbed in training. Stating the preference and the
+ * escape hatch explicitly prevents silent fallback to general knowledge.
  */
 export const EXCERPT_PREAMBLE =
   '--- excerpts from your knowledge base ---\n' +
@@ -72,7 +72,7 @@ function capAtWordBoundary(raw: string, maxChars: number = MAX_QUERY_CONTEXT_CHA
  *  - falls back to the opening `MAX_QUERY_CONTEXT_CHARS` of `request.vars.document`
  *    only when `query` (and selection/paragraph) is empty.
  */
-export function buildRetrievalQuery(request: ContextRequest): string {
+export function buildRetrievalQuery(request: RetrievalQueryInput): string {
   const query = request.query.trim();
   const rawLocal =
     request.vars.selection !== undefined && request.vars.selection.trim() !== ''
@@ -98,7 +98,7 @@ export function buildRetrievalQuery(request: ContextRequest): string {
  * list matches what the model saw.
  */
 export function formatChunks(
-  chunks: {
+  chunks: readonly {
     source: string;
     locator: { page: number | null; paragraph: number | null };
     text: string;
@@ -106,51 +106,51 @@ export function formatChunks(
 ): string {
   if (chunks.length === 0) return '';
   const body = chunks
-    .map((chunk, index) => {
-      const where =
-        chunk.locator.page !== null
-          ? `p. ${String(chunk.locator.page)}`
-          : chunk.locator.paragraph !== null
-            ? `¶${String(chunk.locator.paragraph)}`
-            : '';
-      const cite = where === '' ? chunk.source : `${chunk.source}, ${where}`;
-      return `[${String(index + 1)}] ${cite}\n${chunk.text.trim()}`;
-    })
+    .map(
+      (chunk, index) =>
+        `[${String(index + 1)}] ${formatChunkCitation(chunk)}\n${chunk.text.trim()}`,
+    )
     .join('\n\n');
   return `${EXCERPT_PREAMBLE}\n\n${body}`;
 }
 
-export function createKnowledgeBaseProvider(
-  options: KnowledgeBaseProviderOptions,
-): ContextProvider {
-  return {
-    id: 'knowledge-base',
-    async provide(request: ContextRequest): Promise<ContextBlock | null> {
-      if (!options.enabled || options.collectionIds.length === 0) return null;
-      const query = buildRetrievalQuery(request);
-      if (query === '') return null;
+export async function retrieveKnowledgeBaseChunks(
+  input: RetrieveKnowledgeBaseInput,
+): Promise<RetrievedChunk[]> {
+  if (!input.enabled || input.collectionIds.length === 0 || input.signal.aborted) {
+    return [];
+  }
+  const query = buildRetrievalQuery(input);
+  if (query === '') return [];
 
-      // A retrieval failure must never break generation (ADR-020): the
-      // companion being absent is an ordinary state, not an error.
-      let chunks;
-      try {
-        chunks = await getServices().kb.query(
-          query,
-          options.collectionIds,
-          options.topK,
-          request.signal,
-        );
-      } catch {
-        return null;
-      }
-      if (chunks.length === 0) return null;
-
-      return {
-        providerId: 'knowledge-base',
-        label: KB_BLOCK_LABEL,
-        text: formatChunks(chunks),
-        sources: chunks,
-      };
-    },
+  const timeoutMs = input.timeoutMs ?? KB_QUERY_TIMEOUT_MS;
+  const controller = new AbortController();
+  const onCallerAbort = (): void => {
+    controller.abort();
   };
+  input.signal.addEventListener('abort', onCallerAbort, { once: true });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const chunks = await new Promise<RetrievedChunk[]>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve([]);
+      }, timeoutMs);
+      getServices()
+        .kb.query(query, [...input.collectionIds], input.topK, controller.signal)
+        .then(
+          (result) => {
+            resolve(result);
+          },
+          () => {
+            resolve([]);
+          },
+        );
+    });
+    return chunks.filter((chunk) => chunk.text.trim() !== '');
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    input.signal.removeEventListener('abort', onCallerAbort);
+  }
 }

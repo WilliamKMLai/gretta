@@ -9,26 +9,17 @@
  * type of the notice and whether a publisher or Retraction Watch supplied it,
  * which is exactly what a warning needs to be trustworthy.
  *
- * Every failure leaves as a typed `LiteratureError`. Unlike `KbError`, an
- * `offline` here is not routinely benign: the user asked for a search and did
- * not get one, so it surfaces rather than being swallowed.
+ * Identification is by query parameter (`mailto`), never by `User-Agent` (a
+ * forbidden header name in browsers that fails in WKWebView). Every failure
+ * leaves as a typed `LiteratureError`.
  */
-import { LiteratureError } from '../../types/errors';
 import type { LiteratureRecord, UpdateStatus, WorkUpdate } from '../../types/literature';
 import type {
-  HttpTransport,
   LiteratureClientConfig,
   LiteratureSearchClient,
   UpdateLookupClient,
 } from './client.types';
-import {
-  abortableSleep,
-  backoffMs,
-  minIntervalMs,
-  parseRateLimit,
-  throwIfAborted,
-  withContact,
-} from './etiquette';
+import { chunk, createPacedRequester, withContact } from './etiquette';
 import { abstractToText, firstNonEmpty } from './jats';
 import { queryText, type ApprovedQuery } from './query';
 import {
@@ -40,21 +31,8 @@ import {
   type CrossrefWork,
 } from './schemas';
 
-/**
- * Identification is by query parameter, never by `User-Agent`.
- *
- * `User-Agent` is a forbidden header name in browsers: the fetch spec has the
- * user agent control it, and an attempt to set one is refused. GRETTA runs in a
- * Word task pane, so setting it failed every request in the webview while
- * working perfectly under Node — which is exactly what the live smoke tests run
- * on, so they could not catch it. Crossref's own etiquette guidance points
- * browser clients at the `mailto` parameter for this reason, and NCBI at `tool`
- * and `email`; both are query parameters, both survive.
- */
-
 const DEFAULT_BASE_URL = 'https://api.crossref.org';
 const DEFAULT_TIMEOUT_MS = 15_000;
-const MAX_ATTEMPTS = 3;
 
 /**
  * DOIs per update lookup.
@@ -97,17 +75,6 @@ const SERVER_PATTERNS: Readonly<Record<PreprintServer, RegExp>> = {
   biorxiv: /biorxiv/iu,
   medrxiv: /medrxiv/iu,
 };
-
-/** Local copy; the six-line generic is not worth a shared module. */
-function chunk<T>(items: readonly T[], size: number): T[][] {
-  const chunks: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    chunks.push(items.slice(index, index + size));
-  }
-  return chunks;
-}
-
-const defaultTransport: HttpTransport = (url, init) => fetch(url, init);
 
 /** Only the two fields a contributor needs; CSL wants family/given separately. */
 function toContributors(work: CrossrefWork): LiteratureRecord['authors'] {
@@ -158,15 +125,12 @@ function toRecord(work: CrossrefWork): LiteratureRecord | null {
 /**
  * Collects the notices that update `doi`.
  *
- * The direction here is the whole point, and getting it backwards is why the
- * first live run reported the Wakefield MMR paper as carrying no updates at
- * all. Crossref records `update-to` on the **retraction notice**, pointing back
- * at the work it retracts — not on the retracted work. Asking a paper's own
- * record whether it has been retracted therefore always answers no, and answers
- * it with `checked: true`, which is worse than not checking: it is a confident
- * all-clear on a retracted paper. Notices are found with `filter=updates:{doi}`
- * and their `update-to` entries are matched back to the DOI that was asked
- * about.
+ * Crossref records `update-to` on the **retraction notice**, pointing back at
+ * the work it retracts — not on the retracted work. Asking a paper's own record
+ * whether it has been retracted therefore always answers no with `checked: true`,
+ * a confident all-clear on a retracted paper. Notices are found with
+ * `filter=updates:{doi}` and their `update-to` entries are matched back to the
+ * DOI that was asked about.
  */
 function toUpdatesFor(doi: string, notices: readonly CrossrefWork[]): WorkUpdate[] {
   const target = doi.trim().toLowerCase();
@@ -202,90 +166,21 @@ export interface CrossrefClient extends LiteratureSearchClient, UpdateLookupClie
 }
 
 export function createCrossrefClient(config: LiteratureClientConfig = {}): CrossrefClient {
-  const transport = config.transport ?? defaultTransport;
-  const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const baseUrl = config.baseUrl ?? DEFAULT_BASE_URL;
   const contactEmail = config.contactEmail ?? null;
+  const requestJson = createPacedRequester<unknown>({
+    source: 'crossref',
+    label: 'Crossref',
+    // `Accept` is CORS-safelisted, so this stays a simple request with no preflight.
+    headers: { Accept: 'application/json' },
+    parseResponse: (response) => response.json() as Promise<unknown>,
+    transport: config.transport,
+    timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    initialPacingMs: config.initialPacingMs,
+  });
 
-  /** Pace learned from the server's own advertised limit, not from a constant. */
-  let pacingMs = config.initialPacingMs ?? minIntervalMs(null);
-  let lastRequestAt = 0;
-
-  async function request(path: string, signal?: AbortSignal): Promise<unknown> {
-    const url = withContact(`${baseUrl}${path}`, contactEmail);
-
-    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-      throwIfAborted(signal);
-      const elapsed = Date.now() - lastRequestAt;
-      if (elapsed < pacingMs) await abortableSleep(pacingMs - elapsed, signal);
-
-      const controller = new AbortController();
-      const onAbort = (): void => {
-        controller.abort();
-      };
-      if (signal !== undefined) {
-        if (signal.aborted) onAbort();
-        else signal.addEventListener('abort', onAbort, { once: true });
-      }
-      const timer = setTimeout(onAbort, timeoutMs);
-
-      let response: Response;
-      try {
-        response = await transport(url, {
-          method: 'GET',
-          // `Accept` is CORS-safelisted, so this stays a simple request with no
-          // preflight. See the note above on why no `User-Agent` is sent.
-          headers: { Accept: 'application/json' },
-          signal: controller.signal,
-        });
-      } catch (cause) {
-        if (signal?.aborted === true) throw cause; // caller cancelled — pass through
-        throw new LiteratureError('offline', 'crossref', 'Could not reach Crossref.', { cause });
-      } finally {
-        clearTimeout(timer);
-        lastRequestAt = Date.now();
-        signal?.removeEventListener('abort', onAbort);
-      }
-
-      // Adopt the server's advertised pace for every subsequent request.
-      pacingMs = minIntervalMs(parseRateLimit(response.headers));
-
-      if (response.status === 429 || response.status >= 500) {
-        if (attempt === MAX_ATTEMPTS - 1) {
-          throw new LiteratureError(
-            response.status === 429 ? 'rate-limited' : 'http',
-            'crossref',
-            `Crossref is rate-limiting or unavailable (HTTP ${String(response.status)}).`,
-            { code: String(response.status) },
-          );
-        }
-        await abortableSleep(backoffMs(attempt, response.headers.get('Retry-After')), signal);
-        continue;
-      }
-
-      if (!response.ok) {
-        throw new LiteratureError(
-          'http',
-          'crossref',
-          `Crossref returned HTTP ${String(response.status)}.`,
-          { code: String(response.status) },
-        );
-      }
-
-      try {
-        return await response.json();
-      } catch (cause) {
-        throw new LiteratureError(
-          'invalid-response',
-          'crossref',
-          'Crossref returned a response that could not be read as JSON.',
-          { cause },
-        );
-      }
-    }
-
-    throw new LiteratureError('http', 'crossref', 'Crossref did not respond successfully.');
-  }
+  const request = (path: string, signal?: AbortSignal): Promise<unknown> =>
+    requestJson(withContact(`${baseUrl}${path}`, contactEmail), signal);
 
   return {
     id: 'crossref',

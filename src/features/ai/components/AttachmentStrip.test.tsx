@@ -1,7 +1,6 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { renderWithProviders } from '../../../../tests/renderWithProviders';
 import { initServices, setServices } from '../../../app/services';
 import type { HostInfo } from '../../../services/office';
 import type { OllamaClient, OllamaModel } from '../../../services/ollama';
@@ -76,14 +75,7 @@ describe('AttachmentStrip', () => {
       },
     ]);
 
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <FluentProvider theme={webLightTheme}>
-        <QueryClientProvider client={queryClient}>
-          <AttachmentStrip />
-        </QueryClientProvider>
-      </FluentProvider>,
-    );
+    renderWithProviders(<AttachmentStrip />);
 
     expect(screen.getByAltText('figure1.png')).toBeInTheDocument();
     const removeButton = screen.getByRole('button', { name: 'Remove figure1.png' });
@@ -132,14 +124,7 @@ describe('AttachmentStrip', () => {
       }),
     });
 
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <FluentProvider theme={webLightTheme}>
-        <QueryClientProvider client={queryClient}>
-          <AttachmentStrip onOpenSettings={onOpenSettings} />
-        </QueryClientProvider>
-      </FluentProvider>,
-    );
+    renderWithProviders(<AttachmentStrip onOpenSettings={onOpenSettings} />);
 
     expect(
       await screen.findByText(

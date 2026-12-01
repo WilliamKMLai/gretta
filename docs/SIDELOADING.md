@@ -61,7 +61,7 @@ Then in Word, open a document and click **Home → Add-ins → GRETTA**.
 **On-demand developer server (if Node ≥ 22.13, `pnpm`, and Ollama are already set up):**
 
 ```bash
-pnpm start            # (or: pnpm dev:mac) sideloads manifest + starts dev server + Ollama proxy + KB companion
+pnpm start            # sideloads manifest + starts dev server + Ollama proxy + KB companion
 ```
 
 `pnpm start` copies the manifest into Word's `wef` folder, provisions the 365-day localhost certificate once, starts the Vite server, the HTTPS→Ollama proxy, and the knowledge-base companion together (logs prefixed `[dev]`, `[proxy]`, and `[kb]`), and tears all three down on Ctrl+C. Word reads the add-in folder only at launch, so **quit Word completely (⌘Q) and reopen** after the first run. Then **Home → Add-ins → GRETTA**; when the default `http://127.0.0.1:11434` health check fails, GRETTA automatically falls back to `https://localhost:11435` (and switches back automatically if you open `pnpm dev:web`).

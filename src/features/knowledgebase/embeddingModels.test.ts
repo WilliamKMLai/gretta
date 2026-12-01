@@ -1,10 +1,7 @@
-/** Embedding-model hints and folder-path validation (ADR-026). */
+/** Embedding-model filtering and folder-path validation (ADR-026). */
 import { describe, expect, it } from 'vitest';
-import {
-  describeFolderProblem,
-  filterEmbeddingModels,
-  looksLikeEmbeddingModel,
-} from './embeddingModels';
+import { looksLikeEmbeddingModel } from '../../utils/models';
+import { describeFolderProblem, filterEmbeddingModels } from './embeddingModels';
 
 describe('looksLikeEmbeddingModel', () => {
   it('recognises the common embedding families', () => {

@@ -1,32 +1,15 @@
 /**
- * Literature search result cache (DECISIONS.md ADR-028, "Caching and its own
- * privacy surface").
+ * Literature search result cache and recent-search history (DECISIONS.md
+ * ADR-028, "Caching and its own privacy surface").
  *
- * Durable and user-deletable, not an in-memory query cache — ADR-028 requires
- * a real "Clear literature cache and search history" control, and a cache that
- * only lives in memory neither survives the pane reloading (which happens
- * constantly in a Word task pane) nor gives that control anything to delete.
- * It goes through the existing `StorageService` (ADR-006's versioned
- * envelopes), same as settings and history.
+ * Durable and user-deletable, persisted through `StorageService` (ADR-006's
+ * versioned envelopes) so `listEntries` powers "Recent searches" across task
+ * pane reloads and `clearCache` deletes the stored record outright.
  *
- * What is cached is deliberately the *retrieved, enriched* records — signals
- * and update checks included, since fetching those is exactly the network
- * cost this exists to avoid — not the ranking. Re-ranking is local and depends
- * on the selected passage, which can differ between two searches that share a
- * query and sources, so a cache hit re-embeds against the *current* passage
- * (`useLiteratureSearch.ts`) rather than replaying a stored ordering computed
- * for a different one.
- *
- * `listEntries` makes the same data browsable as "recent searches" — ADR-028
- * already called this cache a record of "search history"; this is that
- * history made visible instead of only working invisibly behind the scenes.
- *
- * Re-ranking is skipped outright, not just the network, when the passage
- * matches `passageHash` on the cached entry — an exact repeat (press Search
- * again with nothing changed, or reload from "recent searches" without a new
- * selection) then costs no embedding calls either, which is what actually
- * makes a repeat search feel instant rather than merely spared the network
- * round trip.
+ * Cached entries hold the *retrieved, enriched* records — signals and update
+ * checks included — plus `passageHash`. Reusing an entry (`reuseSearch`)
+ * replays the stored ordering immediately when `passageHash` matches the
+ * current selection, and re-embeds locally when the selection has changed.
  */
 import { z } from 'zod';
 import type { ZodType } from 'zod';
@@ -41,7 +24,6 @@ import type {
   LiteratureSourceId,
   OpenAlexSignals,
   PubMedSignals,
-  StanceAssessment,
   UpdateStatus,
   WorkUpdate,
 } from '../../types/literature';
@@ -161,20 +143,11 @@ const UpdateStatusSchema = z.object({
   updates: z.array(WorkUpdateSchema),
 }) satisfies ZodType<UpdateStatus>;
 
-const StanceAssessmentSchema = z.object({
-  stance: z.enum(['supports', 'contradicts', 'mixed', 'unclear']),
-  evidence: z.string(),
-  model: z.string(),
-  assessedAt: z.string(),
-}) satisfies ZodType<StanceAssessment>;
-
 const AssessedRecordSchema = z.object({
   record: LiteratureRecordSchema,
   signals: CredibilitySignalsSchema,
   updates: UpdateStatusSchema,
   relevance: z.number().nullable(),
-  stance: StanceAssessmentSchema.nullable(),
-  tier: z.enum(['queued', 'verified']),
 }) satisfies ZodType<AssessedRecord>;
 
 const SourceQuerySchema = z.object({
@@ -199,26 +172,18 @@ const CacheEntrySchema = z.object({
   storedAt: z.string(),
   results: z.array(AssessedRecordSchema),
   ranking: RankingModeSchema,
-  hiddenCount: z.number(),
   rankingNote: z.string().nullable(),
   sentQueries: z.array(SourceQuerySchema),
   /**
    * Sources that failed on the search that produced this entry (ADR-032), so
    * reusing it reproduces the same warning rather than presenting a degraded
    * result set as a complete one.
-   *
-   * Defaulted rather than required: entries written before this field existed
-   * must stay readable. A default of `[]` is also the honest reading of
-   * them — they were written by a build that could not have recorded a partial
-   * failure, because a partial failure was a total one.
    */
   failedSources: z.array(FailedSourceSchema).default([]),
   /**
    * Denormalized copy of what went into `cacheKey`, kept alongside it rather
-   * than parsed back out of it — the key's `JSON.stringify` shape is an
-   * implementation detail of `cacheKey`, not a format callers should decode.
-   * This is what "recent searches" (`listEntries`) displays and offers to
-   * reuse.
+   * than parsed back out of it — this is what "Recent searches" (`listEntries`)
+   * displays and offers to reuse.
    */
   query: z.string(),
   sources: z.array(z.string()),
@@ -233,18 +198,14 @@ const CachePayloadSchema = z.object({ entries: z.array(CacheEntrySchema) });
 export type CacheEntry = z.infer<typeof CacheEntrySchema>;
 /**
  * The write-side shape. Differs from `CacheEntry` only in that defaulted
- * fields are optional, so a caller that predates a field — or a fixture that
- * does not care about one — still type-checks, and `readCache` fills it in.
+ * fields are optional, so callers and fixtures need not supply `failedSources`
+ * when empty.
  */
 type CacheEntryInput = z.input<typeof CacheEntrySchema>;
 
 /**
- * Stable cache key over exactly the inputs that change what would be sent:
- * the normalized query text, the enabled source set (order-independent — a
- * caller must sort or otherwise canonicalize it before passing it in), the
- * year filter, and the per-source result count. Two searches that would fire
- * different requests must not share an entry; this is why every one of those
- * knobs is folded in rather than just the query string.
+ * Stable cache key over the normalized query text, sorted enabled source set,
+ * year filter, and per-source result count.
  */
 export function cacheKey(
   normalizedQuery: string,
@@ -263,13 +224,9 @@ export function enabledSourceKeys(sources: Record<string, boolean>): string[] {
 }
 
 /**
- * FNV-1a, 32-bit, hex-encoded. Deliberately non-cryptographic — this exists
- * only to detect whether the current passage matches the one a cache entry
- * was last ranked against, not to protect anything, and a collision merely
- * costs an unnecessary re-rank rather than a wrong answer. Hashing rather
- * than storing the passage itself keeps it out of `localStorage`: ADR-028
- * already keeps the passage out of every other piece of persisted state, and
- * this cache shouldn't become the one place manuscript text lands in it.
+ * FNV-1a, 32-bit, hex-encoded. Deliberately non-cryptographic — detects whether
+ * the current passage matches the one a cache entry was last ranked against
+ * without storing manuscript text in `localStorage` (ADR-028).
  */
 export function hashPassage(passage: string): string {
   let hash = 0x811c9dc5;
@@ -290,31 +247,9 @@ async function writePayload(entries: readonly CacheEntryInput[]): Promise<void> 
 }
 
 /**
- * Reads a cache entry. A miss — key absent, entry expired, or the stored
- * payload no longer matches the schema (a shape from an older build) — yields
- * `null` rather than throwing, so a corrupt cache degrades to an ordinary
- * network search instead of a crash. An expired entry is dropped from storage
- * on the way out, so it doesn't count against `MAX_ENTRIES` for the write that
- * follows the resulting network search.
- */
-export async function readCache(key: string): Promise<CacheEntry | null> {
-  const entries = await readPayload();
-  const entry = entries.find((candidate) => candidate.key === key);
-  if (entry === undefined) return null;
-
-  const age = Date.now() - Date.parse(entry.storedAt);
-  if (!Number.isFinite(age) || age > TTL_MS) {
-    await writePayload(entries.filter((candidate) => candidate.key !== key));
-    return null;
-  }
-  return entry;
-}
-
-/**
  * Writes an entry, replacing any existing one for the same key and evicting
  * the oldest entries past `MAX_ENTRIES`. Storage-quota failures propagate to
- * the caller, which treats caching as best-effort and does not let a full
- * `localStorage` fail a search that already succeeded.
+ * the caller, which treats caching as best-effort.
  */
 export async function writeCache(
   key: string,
@@ -333,11 +268,8 @@ export async function clearCache(): Promise<void> {
 }
 
 /**
- * Lists cached searches newest-first, for a "recent searches" UI — the same
- * data `readCache` uses, just browsable rather than looked up by key. Expired
- * entries are pruned from storage on the way out, same as `readCache`, so a
- * list rendered right after this never shows something a lookup would then
- * treat as a miss.
+ * Lists cached searches newest-first for the "Recent searches" UI, pruning
+ * expired entries from storage on the way out.
  */
 export async function listEntries(): Promise<CacheEntry[]> {
   const entries = await readPayload();

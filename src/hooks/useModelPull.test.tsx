@@ -1,6 +1,7 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { type QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
+import { createTestQueryClient } from '../../tests/renderWithProviders';
 import { initServices, setServices } from '../app/services';
 import type { HostInfo } from '../services/office';
 import type { OllamaClient, OllamaModel, PullProgressEvent } from '../services/ollama';
@@ -73,7 +74,7 @@ describe('isModelInstalled', () => {
 
 describe('useModelPull', () => {
   it('tracks live progress, invalidates models + model detail queries, and fires onSuccess', async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = createTestQueryClient();
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
     const onSuccess = vi.fn();
 
@@ -123,7 +124,7 @@ describe('useModelPull', () => {
   });
 
   it('surfaces mid-stream errors without invalidating queries or calling onSuccess', async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = createTestQueryClient();
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
     const onSuccess = vi.fn();
 
@@ -154,7 +155,7 @@ describe('useModelPull', () => {
   });
 
   it('aborts cleanly on cancelPull() and unmount without setting error or calling onSuccess', async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = createTestQueryClient();
     const onSuccess = vi.fn();
     const signals: AbortSignal[] = [];
 

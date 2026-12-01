@@ -3,10 +3,10 @@ import { defineConfig } from 'vitest/config';
 /**
  * Live API smoke checks (`pnpm smoke:lit`).
  *
- * Separate from `vitest.config.ts` because these run against the node
- * environment while everything else runs against jsdom, and mixing the two in
- * one run is unreliable under parallelism — see the note in that file. Keeping
- * them apart also means `pnpm check` never depends on a third party being up.
+ * Kept separate from `vitest.config.ts` because these hit live third-party
+ * literature endpoints (PubMed, Crossref, OpenAlex) when
+ * `GRETTA_LIVE_SMOKE=1` is set; isolating them keeps `pnpm test` and
+ * `pnpm check` strictly offline and hermetic.
  */
 export default defineConfig({
   test: {

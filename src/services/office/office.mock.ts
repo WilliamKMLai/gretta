@@ -9,7 +9,6 @@
 import { OfficeError } from '../../types/errors';
 import { stripWordControlChars } from '../../utils/wordText';
 import type {
-  HighlightColor,
   HostInfo,
   OfficeService,
   DocumentImage,
@@ -54,13 +53,6 @@ export interface MockComment {
   anchor: string;
 }
 
-export interface MockHighlight {
-  /** null records a "clear highlight" call. */
-  color: Exclude<HighlightColor, 'none'> | null;
-  /** Selection text the highlight applied to. */
-  anchor: string;
-}
-
 export interface MockTrackedChange {
   /** Selected text deleted by the tracked replacement. */
   before: string;
@@ -76,7 +68,6 @@ export interface MockOfficeState {
   hostInfo: HostInfo;
   selectedImages: SelectedImages;
   comments: MockComment[];
-  highlights: MockHighlight[];
   trackedChanges: MockTrackedChange[];
   documentSettings: Record<string, string>;
   hasPendingFailure: boolean;
@@ -89,7 +80,6 @@ export class MockOfficeService implements OfficeService {
   private hostInfo: HostInfo;
   private readonly supportedSets: Record<string, string>;
   private readonly comments: MockComment[] = [];
-  private readonly highlights: MockHighlight[] = [];
   private readonly trackedChanges: MockTrackedChange[] = [];
   private selectedImages: SelectedImages;
   private inlinePicturesOverride: DocumentImage[] | null;
@@ -265,17 +255,6 @@ export class MockOfficeService implements OfficeService {
     return Promise.resolve();
   }
 
-  highlightSelection(color: HighlightColor = 'yellow'): Promise<void> {
-    const failure = this.takeFailure();
-    if (failure) return failure;
-    this.highlights.push({
-      color: color === 'none' ? null : color,
-      anchor: this.selectionText(),
-    });
-    this.notify();
-    return Promise.resolve();
-  }
-
   // ---- test & dev-harness helpers (not part of OfficeService) ----
 
   /** Subscribes to mock state changes; returns an unsubscribe callback. */
@@ -297,7 +276,6 @@ export class MockOfficeService implements OfficeService {
         undecodable: [...this.selectedImages.undecodable],
       },
       comments: [...this.comments],
-      highlights: [...this.highlights],
       trackedChanges: [...this.trackedChanges],
       documentSettings: Object.fromEntries(this.documentSettings.entries()),
       hasPendingFailure: this.pendingFailure !== null,

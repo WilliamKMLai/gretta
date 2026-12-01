@@ -8,8 +8,8 @@
  */
 import { z } from 'zod';
 import type { ZodType } from 'zod';
+import { ChunkSchema } from '../../services/knowledgebase';
 import type { GenerationRecord } from '../../types/domain';
-import type { RetrievedChunk } from '../../types/knowledgebase';
 
 const generationStatsSchema = z.object({
   totalDurationMs: z.number(),
@@ -22,30 +22,6 @@ const contextExcerptSchema = z.object({
   text: z.string(),
   totalChars: z.number(),
 });
-
-const retrievedFigureSchema = z.object({
-  id: z.string(),
-  caption: z.string(),
-  described: z.boolean(),
-});
-
-const retrievedChunkSchema = z
-  .object({
-    collectionId: z.string(),
-    source: z.string(),
-    locator: z.object({ page: z.number().nullable(), paragraph: z.number().nullable() }),
-    text: z.string(),
-    score: z.number(),
-    figure: retrievedFigureSchema.optional(),
-  })
-  .transform((chunk): RetrievedChunk => ({
-    collectionId: chunk.collectionId,
-    source: chunk.source,
-    locator: chunk.locator,
-    text: chunk.text,
-    score: chunk.score,
-    ...(chunk.figure !== undefined ? { figure: chunk.figure } : {}),
-  }));
 
 const appliedActionSchema = z.object({
   kind: z.enum(['insert', 'replace', 'append', 'comment']),
@@ -65,7 +41,7 @@ const generationRecordSchema = z
     contextSource: z.enum(['none', 'selection', 'paragraph', 'document']).optional(),
     contextExcerpt: contextExcerptSchema.optional(),
     stats: generationStatsSchema.optional(),
-    sources: z.array(retrievedChunkSchema).optional(),
+    sources: z.array(ChunkSchema).optional(),
     applied: appliedActionSchema.optional(),
   })
   .transform((value): GenerationRecord => ({

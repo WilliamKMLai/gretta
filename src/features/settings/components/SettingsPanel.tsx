@@ -1,10 +1,9 @@
 /**
- * Settings form (ARCHITECTURE.md §10; ROADMAP Phase 9). This component owns
- * the RHF instance (`useSettingsForm`) and hands it to each section; the
- * sections are split out purely to keep every file under the 300-line rule.
+ * Settings panel (ARCHITECTURE.md §10; ROADMAP Phase 9).
  *
- * Every control commits to the store the moment its own value is valid — see
- * ADR-016 for why there is no Save button.
+ * Immediate controls read and write `useSettingsStore` directly; free-text
+ * inputs buffer locally until blur or Enter via `useBufferedInput`. See
+ * ADR-016 for why settings hot-apply without a Save button.
  */
 import type { ReactElement } from 'react';
 import {
@@ -27,9 +26,8 @@ import { ArrowResetRegular } from '@fluentui/react-icons';
 import { Kbd } from '../../../components/Kbd';
 import { useAppToasts } from '../../../components/toaster';
 import type { HostInfo } from '../../../services/office';
+import type { AppSettings } from '../../../types/domain';
 import { useSettingsStore } from '../settings.store';
-import type { SettingsFormValues } from '../settings.schema';
-import { useSettingsForm } from '../useSettingsForm';
 import { ConnectionSection } from './ConnectionSection';
 import { GenerationSection } from './GenerationSection';
 import { KnowledgeBaseSection } from './KnowledgeBaseSection';
@@ -60,32 +58,19 @@ export interface SettingsPanelProps {
 export function SettingsPanel({ platform }: SettingsPanelProps): ReactElement {
   const styles = useStyles();
   const toasts = useAppToasts();
+  const streaming = useSettingsStore((state) => state.streaming);
+  const autoCopy = useSettingsStore((state) => state.autoCopy);
+  const autoInsert = useSettingsStore((state) => state.autoInsert);
+  const theme = useSettingsStore((state) => state.theme);
+  const setSettings = useSettingsStore((state) => state.setSettings);
   const resetSettings = useSettingsStore((state) => state.resetSettings);
-  const settingsForm = useSettingsForm();
-  const { form, setAndCommit, resetForm } = settingsForm;
-  const { watch } = form;
 
   return (
     <div className={styles.root}>
-      {/*
-       * Grouped by feature, because that is how people arrive here: they want
-       * to change something about the knowledge base, or about literature
-       * search, and they look for that name. The previous arrangement grew by
-       * accretion — each phase appended its fields wherever there was room —
-       * which left the embedding model filed under Connection because it is
-       * technically a property of the server, and unfindable by anyone trying
-       * to index their documents.
-       */}
-      <ConnectionSection {...settingsForm} platform={platform} />
+      <ConnectionSection platform={platform} />
 
       <Divider />
 
-      {/*
-       * Collapsed by default. Sampling parameters are set once and rarely
-       * revisited, but they occupy more vertical space than anything else here
-       * — which pushed the settings people actually reach for, like the
-       * embedding model, below the fold.
-       */}
       <Accordion collapsible>
         <AccordionItem value="generation">
           <AccordionHeader as="h3" size="large">
@@ -93,7 +78,7 @@ export function SettingsPanel({ platform }: SettingsPanelProps): ReactElement {
           </AccordionHeader>
           <AccordionPanel>
             <div className={styles.group}>
-              <GenerationSection {...settingsForm} />
+              <GenerationSection />
             </div>
           </AccordionPanel>
         </AccordionItem>
@@ -107,34 +92,34 @@ export function SettingsPanel({ platform }: SettingsPanelProps): ReactElement {
         </Subtitle2>
         <Switch
           label="Stream tokens live"
-          checked={watch('streaming')}
+          checked={streaming}
           onChange={(_, data) => {
-            setAndCommit('streaming', data.checked);
+            setSettings({ streaming: data.checked });
           }}
         />
         <Switch
           label="Copy result to clipboard automatically"
-          checked={watch('autoCopy')}
+          checked={autoCopy}
           onChange={(_, data) => {
-            setAndCommit('autoCopy', data.checked);
+            setSettings({ autoCopy: data.checked });
           }}
         />
         <Switch
           label="Insert result at cursor automatically"
-          checked={watch('autoInsert')}
+          checked={autoInsert}
           onChange={(_, data) => {
-            setAndCommit('autoInsert', data.checked);
+            setSettings({ autoInsert: data.checked });
           }}
         />
       </div>
 
       <Divider />
 
-      <KnowledgeBaseSection {...settingsForm} />
+      <KnowledgeBaseSection />
 
       <Divider />
 
-      <LiteratureSection {...settingsForm} />
+      <LiteratureSection />
 
       <Divider />
 
@@ -144,9 +129,9 @@ export function SettingsPanel({ platform }: SettingsPanelProps): ReactElement {
         </Subtitle2>
         <Field label="Theme">
           <RadioGroup
-            value={watch('theme')}
+            value={theme}
             onChange={(_, data) => {
-              setAndCommit('theme', data.value as SettingsFormValues['theme']);
+              setSettings({ theme: data.value as AppSettings['theme'] });
             }}
           >
             <Radio value="light" label="Light" />
@@ -186,7 +171,6 @@ export function SettingsPanel({ platform }: SettingsPanelProps): ReactElement {
         icon={<ArrowResetRegular />}
         onClick={() => {
           resetSettings();
-          resetForm();
           toasts.success('Settings reset to defaults');
         }}
       >

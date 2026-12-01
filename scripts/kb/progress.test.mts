@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IndexProgressEvent } from '../../src/types/knowledgebase';
-import { ProgressParseError, encodeProgress, parseProgressLine } from './progress.mts';
+import { encodeProgress } from './progress.mts';
 
 const samples: IndexProgressEvent[] = [
   { type: 'phase', phase: 'indexing' },
@@ -12,32 +12,13 @@ const samples: IndexProgressEvent[] = [
   { type: 'done', chunkCount: 240, fileCount: 12 },
 ];
 
-describe('progress NDJSON seam', () => {
-  it('round-trips every event type through encode → parse', () => {
+describe('encodeProgress', () => {
+  it('serializes every event type as a single newline-terminated JSON line', () => {
     for (const event of samples) {
       const line = encodeProgress(event);
       expect(line.endsWith('\n')).toBe(true);
-      expect(parseProgressLine(line.trimEnd())).toEqual(event);
+      expect(line.slice(0, -1)).not.toContain('\n');
+      expect(JSON.parse(line)).toEqual(event);
     }
-  });
-
-  it('throws ProgressParseError on invalid JSON', () => {
-    expect(() => parseProgressLine('{not json')).toThrow(ProgressParseError);
-  });
-
-  it('throws on an unknown event type', () => {
-    expect(() => parseProgressLine('{"type":"wat"}')).toThrow(ProgressParseError);
-  });
-
-  it('throws on an unknown phase', () => {
-    expect(() => parseProgressLine('{"type":"phase","phase":"melting"}')).toThrow(
-      ProgressParseError,
-    );
-  });
-
-  it('throws when a required field has the wrong type', () => {
-    expect(() => parseProgressLine('{"type":"scan","totalFiles":"lots"}')).toThrow(
-      ProgressParseError,
-    );
   });
 });

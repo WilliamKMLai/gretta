@@ -34,6 +34,7 @@ import { EmptyState } from '../../../components/EmptyState';
 import { ErrorBanner } from '../../../components/ErrorBanner';
 import { useAppToasts } from '../../../components/toaster';
 import type { FigureImage, RetrievedChunk } from '../../../types/knowledgebase';
+import { formatChunkCitation } from '../../../utils/citations';
 import { describeBudget } from '../context/budget';
 import { MarkdownView } from './MarkdownView';
 import { useStreamStore } from '../stream.store';
@@ -152,13 +153,7 @@ const useStyles = makeStyles({
 });
 
 function formatSourceLabel(chunk: RetrievedChunk, index: number): string {
-  const where =
-    chunk.locator.page !== null
-      ? `, p. ${String(chunk.locator.page)}`
-      : chunk.locator.paragraph !== null
-        ? `, \u00b6${String(chunk.locator.paragraph)}`
-        : '';
-  return `[${String(index + 1)}] ${chunk.source}${where}`;
+  return `[${String(index + 1)}] ${formatChunkCitation(chunk)}`;
 }
 
 interface SourceDisclosureProps {

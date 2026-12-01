@@ -1,13 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement } from 'react';
+import { createTestQueryClient, renderWithProviders } from '../../../../tests/renderWithProviders';
 import { resetServices, setServices } from '../../../app/services';
 import { kbKeys } from '../../../hooks/useKbQueries';
 import type { OllamaClient, OllamaModel } from '../../../services/ollama';
 import { DEFAULT_SETTINGS, useSettingsStore } from '../settings.store';
-import { useSettingsForm } from '../useSettingsForm';
 import { KnowledgeBaseSection } from './KnowledgeBaseSection';
 
 const initialSettings = useSettingsStore.getState();
@@ -36,11 +33,6 @@ function stubOllama(overrides: Partial<OllamaClient> = {}): OllamaClient {
   };
 }
 
-function SectionHarness(): ReactElement {
-  const settingsForm = useSettingsForm();
-  return <KnowledgeBaseSection {...settingsForm} />;
-}
-
 beforeEach(() => {
   window.localStorage.clear();
   useSettingsStore.setState(initialSettings, true);
@@ -53,14 +45,7 @@ afterEach(() => {
 
 describe('KnowledgeBaseSection', () => {
   it('renders an h3 heading and hides Companion URL until kbEnabled is turned on', () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <FluentProvider theme={webLightTheme}>
-        <QueryClientProvider client={queryClient}>
-          <SectionHarness />
-        </QueryClientProvider>
-      </FluentProvider>,
-    );
+    renderWithProviders(<KnowledgeBaseSection />);
 
     expect(screen.getByRole('heading', { level: 3, name: 'Knowledge base' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: /Companion URL/ })).not.toBeInTheDocument();
@@ -69,16 +54,10 @@ describe('KnowledgeBaseSection', () => {
   it('commits a valid Companion URL on blur/Enter and invalidates kb health + collections queries', async () => {
     const user = userEvent.setup();
     useSettingsStore.setState({ kbEnabled: true });
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = createTestQueryClient();
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
-    render(
-      <FluentProvider theme={webLightTheme}>
-        <QueryClientProvider client={queryClient}>
-          <SectionHarness />
-        </QueryClientProvider>
-      </FluentProvider>,
-    );
+    renderWithProviders(<KnowledgeBaseSection />, { queryClient });
 
     const input = screen.getByRole('textbox', { name: /Companion URL/ });
     expect(input).toHaveValue(DEFAULT_SETTINGS.kbUrl);
@@ -96,16 +75,10 @@ describe('KnowledgeBaseSection', () => {
   it('blocks an invalid Companion URL without overwriting the store or invalidating queries', async () => {
     const user = userEvent.setup();
     useSettingsStore.setState({ kbEnabled: true });
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = createTestQueryClient();
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
-    render(
-      <FluentProvider theme={webLightTheme}>
-        <QueryClientProvider client={queryClient}>
-          <SectionHarness />
-        </QueryClientProvider>
-      </FluentProvider>,
-    );
+    renderWithProviders(<KnowledgeBaseSection />, { queryClient });
 
     const input = screen.getByRole('textbox', { name: /Companion URL/ });
     await user.clear(input);
@@ -141,14 +114,7 @@ describe('KnowledgeBaseSection', () => {
       }),
     });
 
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <FluentProvider theme={webLightTheme}>
-        <QueryClientProvider client={queryClient}>
-          <SectionHarness />
-        </QueryClientProvider>
-      </FluentProvider>,
-    );
+    renderWithProviders(<KnowledgeBaseSection />);
 
     const downloadBtn = await screen.findByRole('button', {
       name: 'Download nomic-embed-text:latest (~274 MB)',

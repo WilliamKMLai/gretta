@@ -1,5 +1,55 @@
 import { describe, expect, it } from 'vitest';
-import { type Scorable, cosineSimilarity, topK, topKPacked } from './score.mts';
+import { topKPacked } from './score.mts';
+
+/**
+ * Reference cosine similarity + boxed `topK` oracle kept here solely to verify
+ * `topKPacked` against a straightforward sort-and-slice implementation.
+ */
+function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
+  if (a.length !== b.length || a.length === 0) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    dot += x * y;
+    normA += x * x;
+    normB += y * y;
+  }
+  if (normA === 0 || normB === 0) return 0;
+  const raw = dot / (Math.sqrt(normA) * Math.sqrt(normB));
+  return raw > 1 ? 1 : raw < -1 ? -1 : raw;
+}
+
+interface Scorable<T> {
+  payload: T;
+  embedding: readonly number[];
+}
+
+interface Scored<T> {
+  payload: T;
+  score: number;
+}
+
+function topK<T>(
+  query: readonly number[],
+  items: readonly Scorable<T>[],
+  k: number,
+  minScore = 0,
+): Scored<T>[] {
+  if (k <= 0 || items.length === 0) return [];
+  const scored = items.map((item, index) => ({
+    payload: item.payload,
+    score: Math.max(0, cosineSimilarity(query, item.embedding)),
+    index,
+  }));
+  scored.sort((a, b) => (b.score === a.score ? a.index - b.index : b.score - a.score));
+  return scored
+    .filter((entry) => entry.score >= minScore)
+    .slice(0, k)
+    .map(({ payload, score }) => ({ payload, score }));
+}
 
 /** L2-normalizes rows into the contiguous layout `topKPacked` expects. */
 function packMatrix(vectors: readonly (readonly number[])[]): {
@@ -31,63 +81,49 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-describe('cosineSimilarity', () => {
-  it('is 1 for identical direction and 0 for orthogonal', () => {
+describe('reference oracle (cosineSimilarity + topK)', () => {
+  it('computes cosine similarity and handles zero/mismatched vectors', () => {
     expect(cosineSimilarity([1, 0], [2, 0])).toBeCloseTo(1);
     expect(cosineSimilarity([1, 0], [0, 1])).toBeCloseTo(0);
-  });
-
-  it('is -1 for opposite direction', () => {
     expect(cosineSimilarity([1, 1], [-1, -1])).toBeCloseTo(-1);
-  });
-
-  it('returns 0 for a zero vector or a length mismatch', () => {
     expect(cosineSimilarity([0, 0], [1, 1])).toBe(0);
     expect(cosineSimilarity([1, 2, 3], [1, 2])).toBe(0);
     expect(cosineSimilarity([], [])).toBe(0);
   });
-});
 
-describe('topK', () => {
-  const items: Scorable<string>[] = [
-    { payload: 'east', embedding: [1, 0] },
-    { payload: 'north', embedding: [0, 1] },
-    { payload: 'northeast', embedding: [1, 1] },
-  ];
-
-  it('ranks by similarity and respects k', () => {
-    const results = topK([1, 0], items, 2);
-    expect(results.map((r) => r.payload)).toEqual(['east', 'northeast']);
-    expect(results[0]?.score).toBeGreaterThan(results[1]?.score ?? 1);
-  });
-
-  it('floors negative similarities to 0 and applies minScore', () => {
-    const withOpposite: Scorable<string>[] = [
-      { payload: 'match', embedding: [1, 0] },
-      { payload: 'opposite', embedding: [-1, 0] },
+  it('ranks, applies minScore, and preserves tie order', () => {
+    const items: Scorable<string>[] = [
+      { payload: 'east', embedding: [1, 0] },
+      { payload: 'north', embedding: [0, 1] },
+      { payload: 'northeast', embedding: [1, 1] },
     ];
-    const results = topK([1, 0], withOpposite, 5, 0.1);
-    expect(results.map((r) => r.payload)).toEqual(['match']);
-  });
-
-  it('returns [] for k<=0 or empty input and never mutates input', () => {
-    const snapshot = JSON.stringify(items);
-    expect(topK([1, 0], items, 0)).toEqual([]);
-    expect(topK([1, 0], [], 3)).toEqual([]);
-    expect(JSON.stringify(items)).toBe(snapshot);
-  });
-
-  it('is stable for equal scores (original order preserved)', () => {
-    const tied: Scorable<string>[] = [
-      { payload: 'first', embedding: [1, 0] },
-      { payload: 'second', embedding: [1, 0] },
-    ];
-    expect(topK([1, 0], tied, 2).map((r) => r.payload)).toEqual(['first', 'second']);
+    expect(topK([1, 0], items, 2).map((r) => r.payload)).toEqual(['east', 'northeast']);
+    expect(
+      topK(
+        [1, 0],
+        [
+          { payload: 'match', embedding: [1, 0] },
+          { payload: 'opposite', embedding: [-1, 0] },
+        ],
+        5,
+        0.1,
+      ).map((r) => r.payload),
+    ).toEqual(['match']);
+    expect(
+      topK(
+        [1, 0],
+        [
+          { payload: 'first', embedding: [1, 0] },
+          { payload: 'second', embedding: [1, 0] },
+        ],
+        2,
+      ).map((r) => r.payload),
+    ).toEqual(['first', 'second']);
   });
 });
 
 describe('topKPacked', () => {
-  // Mirrors the `topK` fixture above: east/north/northeast at row 0/1/2.
+  // east/north/northeast at row 0/1/2.
   const vectors = [
     [1, 0],
     [0, 1],

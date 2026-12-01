@@ -4,18 +4,13 @@
  * below the previous one — e.g. typing "20" over "50" — untypeable one digit
  * at a time.
  */
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement, ReactNode } from 'react';
+import { renderWithProviders } from '../../../tests/renderWithProviders';
 import { useSettingsStore } from '../settings';
 import { LiteratureAdvancedParams } from './LiteratureAdvancedParams';
 
 const initialSettings = useSettingsStore.getState();
-
-function wrap(children: ReactNode): ReactElement {
-  return <FluentProvider theme={webLightTheme}>{children}</FluentProvider>;
-}
 
 beforeEach(() => {
   useSettingsStore.setState(initialSettings, true);
@@ -26,7 +21,7 @@ describe('LiteratureAdvancedParams', () => {
     const user = userEvent.setup();
     useSettingsStore.setState({ litResultsPerSource: 50 });
 
-    render(wrap(<LiteratureAdvancedParams />));
+    renderWithProviders(<LiteratureAdvancedParams />);
     await user.click(screen.getByRole('button', { name: /advanced search parameters/i }));
 
     const input = screen.getByRole('spinbutton', { name: /results per source/i });
@@ -40,7 +35,7 @@ describe('LiteratureAdvancedParams', () => {
   it('exposes the citation-impact weight as a tunable field, defaulting to 0.6', async () => {
     const user = userEvent.setup();
 
-    render(wrap(<LiteratureAdvancedParams />));
+    renderWithProviders(<LiteratureAdvancedParams />);
     await user.click(screen.getByRole('button', { name: /advanced search parameters/i }));
 
     const input = screen.getByRole('spinbutton', { name: /citation impact weight/i });
@@ -57,7 +52,7 @@ describe('LiteratureAdvancedParams', () => {
     const user = userEvent.setup();
     useSettingsStore.setState({ litResultsPerSource: 40, litCitationImpactWeight: 0.6 });
 
-    render(wrap(<LiteratureAdvancedParams />));
+    renderWithProviders(<LiteratureAdvancedParams />);
     await user.click(screen.getByRole('button', { name: /advanced search parameters/i }));
 
     const resultsInput = screen.getByRole('spinbutton', { name: /results per source/i });

@@ -8,64 +8,18 @@
  * is no context provider to export and `useGeneration` never imports this
  * module.
  */
-export type { ApprovedQuery, QueryApproval, QueryRejection } from './query';
-export { MAX_QUERY_CHARS, approveQuery, normalizeQuery, queryText } from './query';
+export type { ApprovedQuery } from './query';
+export { MAX_QUERY_CHARS, approveQuery, queryText } from './query';
 
-export type { Rankable, Ranked } from './rank';
-export {
-  applyRankAdjustments,
-  cosineSimilarity,
-  embeddableText,
-  lexicalOverlap,
-  rankByOverlap,
-  rankByRelevance,
-  tokenize,
-} from './rank';
+export { applyRankAdjustments, embeddableText, rankByOverlap, rankByRelevance } from './rank';
 
-export type {
-  BadgeTone,
-  CredibilityBadge,
-  UpdateAssessment,
-  VerificationStatus,
-} from './credibility';
-export {
-  NEGLIGIBLE_CITEDNESS,
-  assessUpdates,
-  canReportClear,
-  describeCredibility,
-  verificationStatus,
-} from './credibility';
+export { assessUpdates, describeCredibility, verificationStatus } from './credibility';
 
-export type {
-  HttpTransport,
-  LiteratureClientConfig,
-  LiteratureSearchClient,
-  UpdateLookupClient,
-} from './client.types';
+export type { LiteratureClientConfig } from './client.types';
 export { createCrossrefClient } from './crossref';
 
-export type { RateLimit } from './etiquette';
-export {
-  FALLBACK_INTERVAL_MS,
-  MAX_BACKOFF_MS,
-  abortableSleep,
-  backoffMs,
-  buildUserAgent,
-  minIntervalMs,
-  parseRateLimit,
-  throwIfAborted,
-  withContact,
-} from './etiquette';
+export type { OpenAlexClient } from './openalex';
+export { createOpenAlexClient } from './openalex';
 
-export { abstractToText, firstNonEmpty } from './jats';
-
-export type { OpenAlexClient, OpenAlexEnrichment } from './openalex';
-export { ENRICH_CHUNK_SIZE, createOpenAlexClient } from './openalex';
-export { fromInvertedIndex } from './openalex.schemas';
-
-export type { PubMedClient, PubMedSearchResult } from './pubmed';
+export type { PubMedClient } from './pubmed';
 export { createPubMedClient } from './pubmed';
-export type { PubMedArticle } from './pubmed.schemas';
-export { parseArticleSet, parsePmidList } from './pubmed.schemas';
-
-export type { PreprintServer } from './crossref';

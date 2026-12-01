@@ -9,39 +9,9 @@ import { useId } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Caption1, ProgressBar, makeStyles, tokens } from '@fluentui/react-components';
 import { ArrowDownloadRegular } from '@fluentui/react-icons';
+import { knownModelSizeHint } from '../utils/models';
 
-/** Approximate weight sizes for common library tags so controls disclose transfer size upfront. */
-const KNOWN_MODEL_SIZES: Readonly<Record<string, string>> = {
-  'llama3.1:8b': '~4.7 GB',
-  'llama3.1': '~4.7 GB',
-  'llama3.2:3b': '~2.0 GB',
-  'llama3.2': '~2.0 GB',
-  'nomic-embed-text:latest': '~274 MB',
-  'nomic-embed-text': '~274 MB',
-  'mxbai-embed-large:latest': '~670 MB',
-  'mxbai-embed-large': '~670 MB',
-  'bge-m3:latest': '~1.2 GB',
-  'bge-m3': '~1.2 GB',
-  'all-minilm:latest': '~46 MB',
-  'all-minilm': '~46 MB',
-  'llava:7b': '~4.7 GB',
-  'llava:latest': '~4.7 GB',
-  llava: '~4.7 GB',
-  'moondream:latest': '~1.7 GB',
-  moondream: '~1.7 GB',
-  'qwen2.5vl:7b': '~6.0 GB',
-  'qwen2.5vl:latest': '~6.0 GB',
-  'qwen2.5vl': '~6.0 GB',
-  'llama3.2-vision:11b': '~7.9 GB',
-  'llama3.2-vision:latest': '~7.9 GB',
-  'llama3.2-vision': '~7.9 GB',
-};
-
-export function knownModelSizeHint(modelName: string): string | undefined {
-  return KNOWN_MODEL_SIZES[modelName.trim().toLowerCase()];
-}
-
-export function formatTransferBytes(bytes: number): string {
+function formatTransferBytes(bytes: number): string {
   if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
   if (bytes >= 1_000_000) return `${String(Math.round(bytes / 1_000_000))} MB`;
   if (bytes >= 1_000) return `${String(Math.round(bytes / 1_000))} KB`;
@@ -84,35 +54,37 @@ const useStyles = makeStyles({
   },
 });
 
-export interface ModelPullControlProps {
-  /** Exact Ollama model tag to pull, e.g. `llama3.1:8b`. */
-  modelName: string;
-  /** Optional approximate download size, e.g. `~4.7 GB`. */
-  sizeHint?: string;
+/**
+ * Structural pull state + actions contract satisfied directly by `UseModelPullResult`.
+ * Defined here rather than imported from `src/hooks/` so `components` never depends on `hooks`.
+ */
+export interface ModelPullHandle {
   isPulling: boolean;
   status: string | null;
   completed: number | null;
   total: number | null;
   fraction: number | undefined;
   error: string | null;
-  onStart: () => void;
-  onCancel: () => void;
+  startPull: () => void;
+  cancelPull: () => void;
+}
+
+export interface ModelPullControlProps {
+  /** Exact Ollama model tag to pull, e.g. `llama3.1:8b`. */
+  modelName: string;
+  /** Optional approximate download size, e.g. `~4.7 GB`. */
+  sizeHint?: string;
+  pull: ModelPullHandle;
 }
 
 export function ModelPullControl({
   modelName,
   sizeHint,
-  isPulling,
-  status,
-  completed,
-  total,
-  fraction,
-  error,
-  onStart,
-  onCancel,
+  pull,
 }: ModelPullControlProps): ReactElement {
   const styles = useStyles();
   const disclosureId = useId();
+  const { isPulling, status, completed, total, fraction, error, startPull, cancelPull } = pull;
   const resolvedSize = sizeHint ?? knownModelSizeHint(modelName);
   const modelWithSize =
     resolvedSize !== undefined && resolvedSize !== ''
@@ -136,7 +108,7 @@ export function ModelPullControl({
             <Caption1 className={styles.statusText} aria-live="polite" aria-atomic="true">
               {progressSummary}
             </Caption1>
-            <Button size="small" appearance="subtle" onClick={onCancel}>
+            <Button size="small" appearance="subtle" onClick={cancelPull}>
               Cancel
             </Button>
           </div>
@@ -153,7 +125,7 @@ export function ModelPullControl({
             appearance="secondary"
             icon={<ArrowDownloadRegular />}
             aria-describedby={disclosureId}
-            onClick={onStart}
+            onClick={startPull}
           >
             {error === null ? `Download ${modelWithSize}` : `Retry download: ${modelWithSize}`}
           </Button>

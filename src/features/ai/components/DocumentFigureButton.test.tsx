@@ -1,6 +1,5 @@
-import { FluentProvider, Toaster, webLightTheme } from '@fluentui/react-components';
-import { render, screen } from '@testing-library/react';
-import { APP_TOASTER_ID } from '../../../components/toaster';
+import { screen } from '@testing-library/react';
+import { renderWithProviders } from '../../../../tests/renderWithProviders';
 import { MAX_ATTACHMENTS, useAttachmentsStore } from '../attachments.store';
 import { DocumentFigureButton } from './DocumentFigureButton';
 
@@ -10,12 +9,7 @@ beforeEach(() => {
 
 describe('DocumentFigureButton', () => {
   it('renders nothing outside Word and uses disabledFocusable when full inside Word', () => {
-    const { rerender } = render(
-      <FluentProvider theme={webLightTheme}>
-        <Toaster toasterId={APP_TOASTER_ID} />
-        <DocumentFigureButton available={false} />
-      </FluentProvider>,
-    );
+    const { rerender } = renderWithProviders(<DocumentFigureButton available={false} />);
     expect(
       screen.queryByRole('button', { name: 'Use the figure selected in the document' }),
     ).not.toBeInTheDocument();
@@ -31,12 +25,7 @@ describe('DocumentFigureButton', () => {
       })),
     );
 
-    rerender(
-      <FluentProvider theme={webLightTheme}>
-        <Toaster toasterId={APP_TOASTER_ID} />
-        <DocumentFigureButton available />
-      </FluentProvider>,
-    );
+    rerender(<DocumentFigureButton available />);
 
     const button = screen.getByRole('button', {
       name: 'Use the figure selected in the document',

@@ -13,7 +13,7 @@
  * child process is invoked strictly via `process.execPath` (`node` directly),
  * never `pnpm`.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import {
   appendFileSync,
   existsSync,
@@ -29,9 +29,10 @@ import { homedir, platform } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { createProcessSupervisor } from './lib/supervisor.mjs';
+import { defaultCertDir, loadTlsOptions } from './lib/tls.mjs';
 
 const defaultRepoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CERT_DAYS = 365;
 
 const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
@@ -145,39 +146,10 @@ export function isDistStale(repoRoot = defaultRepoRoot) {
   return false;
 }
 
-function terminateChild(child, osPlatform) {
-  if (!child || child.exitCode !== null || child.killed) return;
-  if (osPlatform === 'win32') {
-    if (child.pid) {
-      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-    } else {
-      child.kill();
-    }
-    return;
-  }
+async function resolveDaemonTlsOptions(certDir) {
   try {
-    if (child.pid) process.kill(-child.pid, 'SIGTERM');
-    else child.kill('SIGTERM');
-  } catch {
-    child.kill('SIGTERM');
-  }
-}
-
-async function loadTlsOptions(certDir) {
-  const certPath = join(certDir, 'localhost.crt');
-  const keyPath = join(certDir, 'localhost.key');
-  try {
-    const mod = await import('office-addin-dev-certs');
-    const devCerts = mod.default ?? mod;
-    const { cert, key, ca } = await devCerts.getHttpsServerOptions(CERT_DAYS);
-    return ca ? { cert, key, ca } : { cert, key };
+    return await loadTlsOptions({ certDir });
   } catch (error) {
-    if (existsSync(certPath) && existsSync(keyPath)) {
-      return { cert: readFileSync(certPath), key: readFileSync(keyPath) };
-    }
     throw new Error(
       `Could not load localhost HTTPS certificate (${error instanceof Error ? error.message : String(error)}). Run "pnpm certs:install" once in Terminal.`,
       { cause: error },
@@ -195,13 +167,11 @@ function parseLogFileArg(argv) {
 
 async function main() {
   const osPlatform = platform();
-  const isMac = osPlatform === 'darwin';
-  const isWindows = osPlatform === 'win32';
   const host = process.env.GRETTA_HOST ?? '127.0.0.1';
   const port = Number(process.env.GRETTA_PORT ?? 3000);
   const dataDir =
     process.env.GRETTA_KB_DIR ?? process.env.GRETTA_STATE_DIR ?? join(homedir(), '.gretta');
-  const certDir = process.env.GRETTA_CERT_DIR ?? join(homedir(), '.office-addin-dev-certs');
+  const certDir = process.env.GRETTA_CERT_DIR ?? defaultCertDir();
   const distDir = join(defaultRepoRoot, 'dist');
   const pidFile = join(dataDir, 'daemon.pid');
   const logFile = parseLogFileArg(process.argv.slice(2));
@@ -241,7 +211,7 @@ async function main() {
     }
   }
 
-  const tlsOptions = await loadTlsOptions(certDir);
+  const tlsOptions = await resolveDaemonTlsOptions(certDir);
 
   const server = createServer(tlsOptions, (req, res) => {
     const method = req.method ?? 'GET';
@@ -299,9 +269,6 @@ async function main() {
     res.end(body ?? undefined);
   });
 
-  const children = [];
-  let shuttingDown = false;
-
   const removePidFile = () => {
     try {
       rmSync(pidFile, { force: true });
@@ -310,71 +277,28 @@ async function main() {
     }
   };
 
-  const shutdown = (code) => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    log('INFO', 'Shutting down local daemon and child services…');
-    removePidFile();
-    server.close();
-    for (const child of children) {
-      terminateChild(child, osPlatform);
-    }
-    setTimeout(() => {
-      process.exit(code);
-    }, 350);
-  };
-
-  process.on('SIGINT', () => {
-    shutdown(0);
-  });
-  process.on('SIGTERM', () => {
-    shutdown(0);
-  });
-  if (!isWindows) {
-    process.on('SIGHUP', () => {
-      shutdown(0);
-    });
-  }
-
-  const spawnSupervised = (label, args) => {
-    const child = spawn(process.execPath, args, {
-      cwd: defaultRepoRoot,
-      env: process.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      detached: !isWindows,
-      windowsHide: true,
-    });
-    children.push(child);
-
-    const pipeLines = (stream, level) => {
-      let buffer = '';
-      stream.on('data', (chunk) => {
-        buffer += chunk.toString();
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-        for (const line of lines) log(level, `[${label}] ${line}`);
-      });
-    };
-    pipeLines(child.stdout, 'INFO');
-    pipeLines(child.stderr, 'WARN');
-
-    child.on('error', (error) => {
-      if (shuttingDown) return;
+  const supervisor = createProcessSupervisor({
+    cwd: defaultRepoRoot,
+    osPlatform,
+    onShutdown: () => {
+      log('INFO', 'Shutting down local daemon and child services…');
+      removePidFile();
+      server.close();
+    },
+    onChildError: (label, _displayName, error) => {
       log('ERROR', `${label} failed to spawn: ${error.message}`);
-      shutdown(1);
-    });
-    child.on('exit', (code) => {
-      if (shuttingDown) return;
+      supervisor.shutdown(1);
+    },
+    onUnexpectedExit: (label, _displayName, code) => {
       log('ERROR', `${label} exited unexpectedly (code ${String(code)}).`);
-      shutdown(1);
-    });
-    return child;
-  };
+    },
+  });
+  supervisor.registerSignals();
 
   server.on('error', (error) => {
     const code = 'code' in error && typeof error.code === 'string' ? error.code : error.message;
     log('ERROR', `HTTPS static server on ${host}:${String(port)} failed: ${code}`);
-    shutdown(1);
+    supervisor.shutdown(1);
   });
 
   await new Promise((resolveListen) => {
@@ -386,13 +310,16 @@ async function main() {
   writeFileSync(pidFile, `${String(process.pid)}\n`, 'utf8');
   log('INFO', `Serving dist/ at https://localhost:${String(port)} (${host})`);
 
-  if (isMac || process.env.GRETTA_WITH_PROXY === '1') {
-    spawnSupervised('proxy', [join(defaultRepoRoot, 'scripts', 'ollama-https-proxy.mjs')]);
-  }
-  spawnSupervised('kb', [
-    '--experimental-strip-types',
-    join(defaultRepoRoot, 'scripts', 'kb', 'server.mts'),
-  ]);
+  supervisor.launchCompanions({
+    logHandlersFor: (label) => ({
+      onStdoutLine: (line) => {
+        log('INFO', `[${label}] ${line}`);
+      },
+      onStderrLine: (line) => {
+        log('WARN', `[${label}] ${line}`);
+      },
+    }),
+  });
 }
 
 const isMain =

@@ -132,9 +132,7 @@ export function ResultCard({
   const { record, signals, updates } = entry;
   const assessment = assessUpdates(updates);
   const badges = describeCredibility(signals, minVenueCitedness).filter(
-    (badge) =>
-      badge.id !== 'citations' &&
-      !(badge.tone === 'unchecked' && suppressedUncheckedIds.has(badge.id)),
+    (badge) => !(badge.tone === 'unchecked' && suppressedUncheckedIds.has(badge.id)),
   );
   const year = record.issued?.year;
   const citedByCount = signals.openAlex?.citedByCount ?? null;

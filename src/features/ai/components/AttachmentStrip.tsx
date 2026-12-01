@@ -25,11 +25,10 @@ import { DismissRegular } from '@fluentui/react-icons';
 import { ModelPullControl } from '../../../components/ModelPullControl';
 import { isModelInstalled, useModelPull } from '../../../hooks/useModelPull';
 import { useModels } from '../../../hooks/useOllamaQueries';
+import { RECOMMENDED_VISION_MODEL } from '../../../utils/models';
 import { useSettingsStore } from '../../settings';
 import { useAttachmentsStore } from '../attachments.store';
 import { useVisionModel } from '../useVisionModel';
-
-const RECOMMENDED_VISION_MODEL = 'llava:7b';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
@@ -134,17 +133,7 @@ export function AttachmentStrip({
           {showPullControl || onOpenSettings !== undefined ? (
             <div className={styles.recoveryActions}>
               {showPullControl ? (
-                <ModelPullControl
-                  modelName={RECOMMENDED_VISION_MODEL}
-                  isPulling={pullVisionModel.isPulling}
-                  status={pullVisionModel.status}
-                  completed={pullVisionModel.completed}
-                  total={pullVisionModel.total}
-                  fraction={pullVisionModel.fraction}
-                  error={pullVisionModel.error}
-                  onStart={pullVisionModel.startPull}
-                  onCancel={pullVisionModel.cancelPull}
-                />
+                <ModelPullControl modelName={RECOMMENDED_VISION_MODEL} pull={pullVisionModel} />
               ) : null}
               {onOpenSettings !== undefined ? (
                 <Button size="small" appearance="secondary" onClick={onOpenSettings}>

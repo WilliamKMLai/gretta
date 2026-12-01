@@ -32,38 +32,15 @@ export interface GenerationInput {
    * snapshots are pinned against.
    */
   images?: readonly string[];
-  /**
-   * Model that will read images on this run, or null when none can (ADR-036).
-   *
-   * Orchestration only — `buildChatRequest` ignores it, so it cannot affect the
-   * wire payload or the built-in snapshots. `useGeneration` uses it to decide
-   * whether retrieved figures are worth fetching at all.
-   */
-  visionModel?: string | null;
-  /**
-   * True when a `Context: Selection` run omitted a selected figure because no
-   * vision-capable model was selected; suppresses an empty `--- selection ---`
-   * block while allowing typed prompt or refinement text to proceed.
-   */
-  hasSkippedSelectionImage?: boolean;
-  /**
-   * Calm notice explaining why staged or retrieved figures were not read on
-   * this run, surfaced in `ResponseView` via `useStreamStore` (ADR-034).
-   */
-  imagesSkippedReason?: string | null;
 }
 
 /**
- * Extra context assembled by the ContextProvider pipeline (ADR-020). Optional
- * and additive: when absent, request building is byte-identical to M1, which is
+ * Extra context assembled by knowledge-base retrieval (ADR-020). Optional and
+ * additive: when absent, request building is byte-identical to M1, which is
  * what keeps the per-built-in payload snapshots stable.
  */
 export interface RetrievedContext {
-  /**
-   * Fully assembled excerpt text, already labeled per provider by
-   * `runContextProviders`/`assembleContextText`. Labeling lives there so
-   * multi-provider output stays consistent and is never double-wrapped here.
-   */
+  /** Fully formatted excerpt text (`EXCERPT_PREAMBLE` + numbered citations). */
   text: string;
 }
 
@@ -88,10 +65,6 @@ function toOllamaOptions(
 }
 
 /**
- * Template runs interpolate system + user (a blank system prompt is
- * dropped); free runs compose the draft with a labeled context block.
- */
-/**
  * Attaches images to the user message, or returns it untouched.
  *
  * The key is omitted entirely rather than set to `[]` when there is nothing to
@@ -115,10 +88,7 @@ function buildMessages(
   //
   // They go AFTER the document-context block on purpose. Ollama trims an
   // over-long prompt from the front, and a whole-document context can easily
-  // dwarf `num_ctx`, so anything placed first is what gets silently dropped —
-  // which showed up in testing as retrieval that was cited in the pane but
-  // invisible to the model. Last position is both the safest from truncation
-  // and the strongest for attention.
+  // dwarf `num_ctx`, so anything placed first is what gets silently dropped.
   const excerpts = retrieved === null ? '' : retrieved.text.trim();
   const prior =
     input.priorResult === undefined || input.priorResult.trim() === ''
@@ -142,10 +112,7 @@ function buildMessages(
   const parts = [input.draft.trim()];
   if (input.contextSource !== 'none') {
     const contextText = (vars[input.contextSource] ?? '').trim();
-    if (
-      contextText !== '' ||
-      ((input.images?.length ?? 0) === 0 && input.hasSkippedSelectionImage !== true)
-    ) {
+    if (contextText !== '') {
       parts.push(`--- ${input.contextSource} ---`, contextText);
     }
   }

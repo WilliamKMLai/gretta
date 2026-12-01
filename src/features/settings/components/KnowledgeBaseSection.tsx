@@ -25,34 +25,42 @@ import { ModelPullControl } from '../../../components/ModelPullControl';
 import { kbKeys } from '../../../hooks/useKbQueries';
 import { isModelInstalled, useModelPull } from '../../../hooks/useModelPull';
 import { useModels } from '../../../hooks/useOllamaQueries';
+import { urlFieldSchema } from '../settings.schema';
 import { DEFAULT_SETTINGS, useSettingsStore } from '../settings.store';
-import type { UseSettingsFormResult } from '../useSettingsForm';
+import { useBufferedInput } from '../useBufferedInput';
 
 const useStyles = makeStyles({
   section: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
 });
 
-export function KnowledgeBaseSection({
-  form,
-  commit,
-  setAndCommit,
-}: UseSettingsFormResult): ReactElement {
+export function KnowledgeBaseSection(): ReactElement {
   const styles = useStyles();
   const queryClient = useQueryClient();
-  const {
-    formState: { errors },
-    setValue,
-    watch,
-  } = form;
   const models = useModels();
   const installed = models.data ?? [];
-  const embeddingModel = watch('defaultEmbeddingModel');
-  const kbEnabled = watch('kbEnabled');
+
+  const embeddingModel = useSettingsStore((state) => state.defaultEmbeddingModel);
+  const kbEnabled = useSettingsStore((state) => state.kbEnabled);
+  const kbUrl = useSettingsStore((state) => state.kbUrl);
   // Literature ranking (ADR-029) uses this same model, so someone who only
   // wants literature search — knowledge base left off — still needs to see
-  // and fix it. Gating on `kbEnabled` alone left them with no picker, no
-  // "not installed" warning, and only an opaque runtime error at search time.
-  const litEnabled = watch('litEnabled');
+  // and fix it.
+  const litEnabled = useSettingsStore((state) => state.litEnabled);
+  const setSettings = useSettingsStore((state) => state.setSettings);
+
+  const kbUrlInput = useBufferedInput({
+    storeValue: kbUrl,
+    schema: urlFieldSchema,
+    onCommit: (nextKbUrl) => {
+      const previous = useSettingsStore.getState().kbUrl;
+      setSettings({ kbUrl: nextKbUrl });
+      if (nextKbUrl !== previous) {
+        void queryClient.invalidateQueries({ queryKey: kbKeys.health });
+        void queryClient.invalidateQueries({ queryKey: kbKeys.collections });
+      }
+    },
+  });
+
   const showEmbeddingModel = kbEnabled || litEnabled;
   const targetEmbeddingModel =
     embeddingModel !== '' ? embeddingModel : DEFAULT_SETTINGS.defaultEmbeddingModel;
@@ -60,18 +68,9 @@ export function KnowledgeBaseSection({
     embeddingModel !== '' && !models.isLoading && !isModelInstalled(installed, embeddingModel);
   const pullEmbeddingModel = useModelPull(targetEmbeddingModel, {
     onSuccess: (pulled) => {
-      setAndCommit('defaultEmbeddingModel', pulled);
+      setSettings({ defaultEmbeddingModel: pulled });
     },
   });
-
-  const commitKbUrl = (): void => {
-    const previous = useSettingsStore.getState().kbUrl;
-    commit('kbUrl');
-    if (useSettingsStore.getState().kbUrl !== previous) {
-      void queryClient.invalidateQueries({ queryKey: kbKeys.health });
-      void queryClient.invalidateQueries({ queryKey: kbKeys.collections });
-    }
-  };
 
   return (
     <div className={styles.section}>
@@ -84,7 +83,7 @@ export function KnowledgeBaseSection({
           checked={kbEnabled}
           label={kbEnabled ? 'On' : 'Off'}
           onChange={(_, data) => {
-            setAndCommit('kbEnabled', data.checked);
+            setSettings({ kbEnabled: data.checked });
           }}
         />
       </Field>
@@ -93,30 +92,18 @@ export function KnowledgeBaseSection({
         <Field
           label="Companion URL"
           required
-          validationMessage={errors.kbUrl?.message ?? null}
+          validationMessage={kbUrlInput.error}
           hint="Default https://localhost:11436 (`pnpm kb`). Use http://localhost:11436 when running with GRETTA_KB_INSECURE=1."
         >
           <Input
-            value={watch('kbUrl')}
-            onChange={(_, data) => {
-              setValue('kbUrl', data.value, { shouldValidate: true });
-            }}
-            onBlur={commitKbUrl}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') commitKbUrl();
-            }}
+            value={kbUrlInput.value}
+            onChange={kbUrlInput.onChange}
+            onBlur={kbUrlInput.onBlur}
+            onKeyDown={kbUrlInput.onKeyDown}
           />
         </Field>
       )}
 
-      {/*
-       * The knowledge-base-specific controls below this point still hide
-       * until that feature is on — a settings panel that shows every control
-       * at once is how this one got long enough to need reorganising in the
-       * first place. The embedding model is the one exception: it's shown
-       * whenever knowledge base OR literature search is on, since both
-       * depend on it.
-       */}
       {!showEmbeddingModel ? null : (
         <Field
           label="Embedding model"
@@ -130,7 +117,7 @@ export function KnowledgeBaseSection({
             value={embeddingModel}
             disabled={models.isLoading}
             onChange={(_, data) => {
-              setAndCommit('defaultEmbeddingModel', data.value);
+              setSettings({ defaultEmbeddingModel: data.value });
             }}
           >
             {missingEmbedSelection && (
@@ -147,17 +134,7 @@ export function KnowledgeBaseSection({
       {showEmbeddingModel &&
       models.isSuccess &&
       !isModelInstalled(installed, targetEmbeddingModel) ? (
-        <ModelPullControl
-          modelName={targetEmbeddingModel}
-          isPulling={pullEmbeddingModel.isPulling}
-          status={pullEmbeddingModel.status}
-          completed={pullEmbeddingModel.completed}
-          total={pullEmbeddingModel.total}
-          fraction={pullEmbeddingModel.fraction}
-          error={pullEmbeddingModel.error}
-          onStart={pullEmbeddingModel.startPull}
-          onCancel={pullEmbeddingModel.cancelPull}
-        />
+        <ModelPullControl modelName={targetEmbeddingModel} pull={pullEmbeddingModel} />
       ) : null}
     </div>
   );

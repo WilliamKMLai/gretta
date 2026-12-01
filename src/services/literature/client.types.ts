@@ -53,8 +53,6 @@ export interface LiteratureClientConfig {
    * the `mailto` polite pool. Ignored by the other clients.
    */
   apiKey?: string | null;
-  /** App version, for client identification where a header can be sent. */
-  version?: string;
   transport?: HttpTransport;
   timeoutMs?: number;
   /** Overridable for tests; defaults to the source's public endpoint. */

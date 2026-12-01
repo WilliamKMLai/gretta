@@ -70,7 +70,7 @@ yet built (see `ROADMAP.md`).
 6. **Pick a query-drafting model (optional).** Any installed text model works — it turns your
    selected passage into keywords, on your machine. Leave it as "Same as the general model"
    unless you want something smaller/faster just for this. This is separate from the
-   embedding model (set under _Settings → Connection_) that does the relevance ranking.
+   embedding model (set under _Settings → Knowledge base_) that does the relevance ranking.
 
 ## Running a search
 
@@ -125,7 +125,7 @@ Each result is a card showing:
   with a link to the actual notice.
 - **A ranking banner** at the top of the list, stating how it was ordered: ranked against your
   selection on your machine (the normal case), ranked by shared words rather than meaning (if
-  your embedding model couldn't be reached — check _Settings → Connection_), or shown in each
+  your embedding model couldn't be reached — check _Settings → Knowledge base_), or shown in each
   source's own order (if nothing was rankable).
 
 Results with none of the indexing/verification checks passed are collapsed behind a
@@ -166,7 +166,7 @@ history** deletes the stored cache and clears the in-memory panel state immediat
   up).
 - **OpenAlex suddenly finds nothing.** Almost always a missing or exhausted API key —
   OpenAlex's unkeyed trial allowance is small and resets daily. Add a key under Settings.
-- **"Could not embed with `<model>`."** Your embedding model (Settings → Connection) isn't
+- **"Could not embed with `<model>`."** Your embedding model (Settings → Knowledge base) isn't
   reachable. Results still appear, ranked by word overlap instead of meaning, with this note
   shown so you know why the order looks rougher than usual.
 - **A search fails outright** (offline, rate-limited, a malformed response, or a rejected

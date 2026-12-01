@@ -11,7 +11,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
+import { PassThrough } from 'node:stream';
 import { isDistStale, mimeTypeFor, resolveSafeAssetPath } from './serve-local.mjs';
+import { corsHeaders, parseAllowedOrigins } from './lib/cors.mjs';
+import { pipeLines, shouldStartOllamaProxy } from './lib/supervisor.mjs';
+import { certFilePaths } from './lib/tls.mjs';
 import {
   MAC_SERVICE_LABEL,
   WIN_TASK_NAME,
@@ -478,5 +482,36 @@ describe('scripts/serve-local.mjs & start.mjs & setup.mjs helpers', () => {
       reason: 'missing',
       daysRemaining: null,
     });
+  });
+
+  it('shares normalized CORS headers, TLS file paths, proxy platform rules, and line buffering in scripts/lib', () => {
+    const extra = parseAllowedOrigins('https://addin.example.edu/, https://lab.example.org');
+    const headers = corsHeaders(
+      { headers: { origin: 'https://addin.example.edu' } },
+      { extraOrigins: extra, methods: 'GET, HEAD, POST, DELETE, OPTIONS' },
+    );
+    assert.equal(headers['Access-Control-Allow-Origin'], 'https://addin.example.edu');
+    assert.equal(headers.Vary, 'Origin');
+    assert.equal(headers['Access-Control-Allow-Methods'], 'GET, HEAD, POST, DELETE, OPTIONS');
+
+    const untrusted = corsHeaders({ headers: { origin: 'https://evil.example' } });
+    assert.equal(untrusted['Access-Control-Allow-Origin'], undefined);
+
+    assert.deepEqual(certFilePaths('/tmp/certs'), {
+      certPath: join('/tmp/certs', 'localhost.crt'),
+      keyPath: join('/tmp/certs', 'localhost.key'),
+    });
+
+    assert.equal(shouldStartOllamaProxy('darwin', {}), true);
+    assert.equal(shouldStartOllamaProxy('win32', {}), false);
+    assert.equal(shouldStartOllamaProxy('win32', { GRETTA_WITH_PROXY: '1' }), true);
+
+    const stream = new PassThrough();
+    const lines = [];
+    pipeLines(stream, (line) => lines.push(line));
+    stream.write('alpha\nbr');
+    stream.write('avo\ncharlie\n');
+    stream.end();
+    assert.deepEqual(lines, ['alpha', 'bravo', 'charlie']);
   });
 });

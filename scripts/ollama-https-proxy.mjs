@@ -28,31 +28,17 @@
  *   GRETTA_PROXY_ORIGINS  extra allowed origins  (comma-separated, optional)
  *   GRETTA_CERT_DIR       certificate directory  (default ~/.office-addin-dev-certs)
  */
-import { existsSync, readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { createServer, request as httpsRequest } from 'node:https';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import process from 'node:process';
+import { corsHeaders as buildCorsHeaders, parseAllowedOrigins } from './lib/cors.mjs';
+import { defaultCertDir, loadTlsOptions } from './lib/tls.mjs';
 
 const HOST = process.env.GRETTA_PROXY_HOST ?? '127.0.0.1';
 const PORT = Number(process.env.GRETTA_PROXY_PORT ?? 11435);
 const TARGET = new URL(process.env.GRETTA_OLLAMA_URL ?? 'http://127.0.0.1:11434');
-const CERT_DIR = process.env.GRETTA_CERT_DIR ?? join(homedir(), '.office-addin-dev-certs');
-const EXTRA_ORIGINS = new Set(
-  (process.env.GRETTA_PROXY_ORIGINS ?? '')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter((origin) => origin !== ''),
-);
-
-/** Loopback origins (`localhost`, `127.0.0.1`, `[::1]`) on http or https, with optional port. */
-const LOOPBACK_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/u;
-
-function isAllowedOrigin(origin) {
-  if (typeof origin !== 'string') return false;
-  return LOOPBACK_ORIGIN.test(origin) || EXTRA_ORIGINS.has(origin);
-}
+const CERT_DIR = process.env.GRETTA_CERT_DIR ?? defaultCertDir();
+const EXTRA_ORIGINS = parseAllowedOrigins(process.env.GRETTA_PROXY_ORIGINS);
 
 /**
  * Loopback CORS headers for proxy-generated responses (OPTIONS preflights and
@@ -61,53 +47,33 @@ function isAllowedOrigin(origin) {
  * answers — misdiagnosing a stopped Ollama daemon as an OLLAMA_ORIGINS block.
  */
 function corsHeaders(req) {
-  const origin = req.headers.origin;
-  const headers = {
-    'access-control-allow-methods': 'GET, HEAD, POST, DELETE, OPTIONS',
-    'access-control-allow-headers': 'Content-Type',
-  };
-  if (isAllowedOrigin(origin)) {
-    headers['access-control-allow-origin'] = origin;
-    headers.vary = 'Origin';
-  }
-  return headers;
+  return buildCorsHeaders(req, {
+    extraOrigins: EXTRA_ORIGINS,
+    methods: 'GET, HEAD, POST, DELETE, OPTIONS',
+  });
 }
-
-const certPath = join(CERT_DIR, 'localhost.crt');
-const keyPath = join(CERT_DIR, 'localhost.key');
 
 process.on('uncaughtException', (error) => {
   console.error(`[gretta-proxy] Fatal: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 });
 
-/**
- * TLS material. Preferred path: the office-addin-dev-certs API (the exact
- * mechanism the dev server uses), which GENERATES the certificate when it is
- * missing or expired — this is what removes the "dev must run first" ordering
- * bug. Fallback: raw files on disk; final: one-line guidance, clean exit.
- */
-async function loadTlsOptions() {
-  try {
-    const mod = await import('office-addin-dev-certs');
-    const devCerts = mod.default ?? mod;
-    const { cert, key, ca } = await devCerts.getHttpsServerOptions(365);
-    return ca ? { cert, key, ca } : { cert, key };
-  } catch (error) {
-    if (existsSync(certPath) && existsSync(keyPath)) {
+let tlsOptions;
+try {
+  tlsOptions = await loadTlsOptions({
+    certDir: CERT_DIR,
+    onDiskFallback: () => {
       console.warn(
         '[gretta-proxy] office-addin-dev-certs unavailable; using the certificate files on disk.',
       );
-      return { cert: readFileSync(certPath), key: readFileSync(keyPath) };
-    }
-    console.error('[gretta-proxy] Could not obtain the localhost dev certificate.');
-    console.error(`[gretta-proxy] ${error instanceof Error ? error.message : String(error)}`);
-    console.error('[gretta-proxy] Fix: run "pnpm certs:install" once, then start the proxy again.');
-    process.exit(1);
-  }
+    },
+  });
+} catch (error) {
+  console.error('[gretta-proxy] Could not obtain the localhost dev certificate.');
+  console.error(`[gretta-proxy] ${error instanceof Error ? error.message : String(error)}`);
+  console.error('[gretta-proxy] Fix: run "pnpm certs:install" once, then start the proxy again.');
+  process.exit(1);
 }
-
-const tlsOptions = await loadTlsOptions();
 
 const upstreamRequest = TARGET.protocol === 'https:' ? httpsRequest : httpRequest;
 const targetPort =

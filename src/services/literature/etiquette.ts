@@ -1,5 +1,6 @@
 /**
- * Request etiquette for third-party scholarly APIs (DECISIONS.md ADR-028).
+ * Request etiquette and shared paced HTTP transport for third-party scholarly
+ * APIs (DECISIONS.md ADR-028).
  *
  * ADR-028 deliberately records no rate-limit numbers, on the grounds that a
  * figure copied from memory into a decision document acquires authority it has
@@ -13,9 +14,9 @@
  * deliberately slower than any published limit: a client that starts cautious
  * and speeds up on evidence cannot get a user blocked, whereas one that starts
  * fast and slows down on a 429 already has.
- *
- * Pure: imports nothing, tested directly.
  */
+import { LiteratureError } from '../../types/errors';
+import type { HttpTransport } from './client.types';
 
 /** Conservative pace before any server-advertised limit has been observed. */
 export const FALLBACK_INTERVAL_MS = 1_000;
@@ -23,11 +24,25 @@ export const FALLBACK_INTERVAL_MS = 1_000;
 /** Ceiling on backoff, so a wedged source cannot stall a search indefinitely. */
 export const MAX_BACKOFF_MS = 30_000;
 
+const DEFAULT_TIMEOUT_MS = 15_000;
+const MAX_ATTEMPTS = 3;
+
+const defaultTransport: HttpTransport = (url, init) => fetch(url, init);
+
 export interface RateLimit {
   /** Requests permitted per interval. */
   limit: number;
   /** Interval length in seconds; Crossref always expresses this in seconds. */
   intervalSeconds: number;
+}
+
+/** Splits `items` into contiguous slices of at most `size` elements. */
+export function chunk<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    chunks.push(items.slice(index, index + size));
+  }
+  return chunks;
 }
 
 /**
@@ -123,27 +138,6 @@ export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> 
 }
 
 /**
- * Builds a client identifier string.
- *
- * **Not sent as a `User-Agent` header.** That header is forbidden to browsers,
- * and GRETTA runs in a webview: setting it failed every request in Word while
- * passing under Node, where the live smoke tests run. Identification happens
- * through query parameters instead — `mailto` for Crossref and OpenAlex, `tool`
- * and `email` for NCBI.
- *
- * Kept because a non-browser caller of this service (a future companion-side
- * fetch, say) can and should send it, and because the assembly rules — a
- * contact address is optional PII egress, and its absence must degrade to an
- * anonymous identifier rather than a placeholder — are worth keeping in one
- * tested place.
- */
-export function buildUserAgent(version: string, contactEmail: string | null): string {
-  const base = `GRETTA/${version} (https://github.com/; local Word add-in)`;
-  const trimmed = contactEmail?.trim() ?? '';
-  return trimmed === '' ? base : `${base} mailto:${trimmed}`;
-}
-
-/**
  * Appends the polite-pool `mailto` when one is configured. Returns the URL
  * unchanged otherwise — an absent address must degrade to the public pool, not
  * to a placeholder address, which would misdirect any contact attempt.
@@ -153,4 +147,120 @@ export function withContact(url: string, contactEmail: string | null): string {
   if (trimmed === '') return url;
   const separator = url.includes('?') ? '&' : '?';
   return `${url}${separator}mailto=${encodeURIComponent(trimmed)}`;
+}
+
+export interface PacedRequesterOptions<T> {
+  /** Machine source id (`'crossref' | 'openalex' | 'pubmed'`). */
+  source: string;
+  /** Human-readable source label used in `LiteratureError` messages. */
+  label: string;
+  /** Body decoder (`response.json()` or `response.text()`). */
+  parseResponse: (response: Response) => Promise<T>;
+  /** Custom `invalid-response` message when `parseResponse` rejects. */
+  invalidResponseMessage?: string;
+  /** Custom final-attempt 429 message (e.g. OpenAlex missing API key). */
+  rateLimitedMessage?: string | undefined;
+  /** Request headers; omitted entirely when undefined so simple GETs stay preflight-free. */
+  headers?: Record<string, string>;
+  transport?: HttpTransport | undefined;
+  timeoutMs?: number | undefined;
+  initialPacingMs?: number | undefined;
+}
+
+/**
+ * Builds a stateful GET requester that enforces per-client request spacing,
+ * adapts to `X-Rate-Limit-*` headers, retries `429`/`5xx` with `Retry-After` or
+ * exponential backoff, honours caller `AbortSignal` cancellation during sleeps
+ * and in-flight fetches, and normalizes failures into `LiteratureError`.
+ */
+export function createPacedRequester<T>(
+  options: PacedRequesterOptions<T>,
+): (url: string, signal?: AbortSignal) => Promise<T> {
+  const transport = options.transport ?? defaultTransport;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const fallbackPacingMs = options.initialPacingMs ?? minIntervalMs(null);
+  let pacingMs = fallbackPacingMs;
+  let lastRequestAt = 0;
+
+  return async function request(url: string, signal?: AbortSignal): Promise<T> {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      throwIfAborted(signal);
+      const elapsed = Date.now() - lastRequestAt;
+      if (elapsed < pacingMs) await abortableSleep(pacingMs - elapsed, signal);
+
+      const controller = new AbortController();
+      const onAbort = (): void => {
+        controller.abort();
+      };
+      if (signal !== undefined) {
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const timer = setTimeout(onAbort, timeoutMs);
+
+      let response: Response;
+      try {
+        response = await transport(url, {
+          method: 'GET',
+          ...(options.headers === undefined ? {} : { headers: options.headers }),
+          signal: controller.signal,
+        });
+      } catch (cause) {
+        if (signal?.aborted === true) throw cause;
+        throw new LiteratureError('offline', options.source, `Could not reach ${options.label}.`, {
+          cause,
+        });
+      } finally {
+        clearTimeout(timer);
+        lastRequestAt = Date.now();
+        signal?.removeEventListener('abort', onAbort);
+      }
+
+      const advertised = parseRateLimit(response.headers);
+      pacingMs = advertised === null ? fallbackPacingMs : minIntervalMs(advertised);
+
+      if (response.status === 429 || response.status >= 500) {
+        if (attempt === MAX_ATTEMPTS - 1) {
+          const rateLimited = response.status === 429;
+          throw new LiteratureError(
+            rateLimited ? 'rate-limited' : 'http',
+            options.source,
+            rateLimited && options.rateLimitedMessage !== undefined
+              ? options.rateLimitedMessage
+              : `${options.label} is rate-limiting or unavailable (HTTP ${String(response.status)}).`,
+            { code: String(response.status) },
+          );
+        }
+        await abortableSleep(backoffMs(attempt, response.headers.get('Retry-After')), signal);
+        continue;
+      }
+
+      if (!response.ok) {
+        throw new LiteratureError(
+          'http',
+          options.source,
+          `${options.label} returned HTTP ${String(response.status)}.`,
+          { code: String(response.status) },
+        );
+      }
+
+      try {
+        return await options.parseResponse(response);
+      } catch (cause) {
+        throw new LiteratureError(
+          'invalid-response',
+          options.source,
+          options.invalidResponseMessage ??
+            `${options.label} returned a response that could not be read as JSON.`,
+          { cause },
+        );
+      }
+    }
+
+    throw new LiteratureError(
+      'http',
+      options.source,
+      `${options.label} did not respond successfully.`,
+    );
+  };
 }

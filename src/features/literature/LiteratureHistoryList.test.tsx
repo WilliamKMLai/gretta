@@ -1,8 +1,7 @@
 /** Recent-searches list tests (DECISIONS.md ADR-028). */
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement, ReactNode } from 'react';
+import { renderWithProviders } from '../../../tests/renderWithProviders';
 import type { AssessedRecord } from '../../types/literature';
 import { useSettingsStore } from '../settings';
 import { cacheKey, hashPassage, writeCache } from './cache';
@@ -11,10 +10,6 @@ import { useLiteratureStore } from './literature.store';
 
 const initial = useLiteratureStore.getState();
 const initialSettings = useSettingsStore.getState();
-
-function wrap(children: ReactNode): ReactElement {
-  return <FluentProvider theme={webLightTheme}>{children}</FluentProvider>;
-}
 
 function record(id: string): AssessedRecord {
   return {
@@ -36,8 +31,6 @@ function record(id: string): AssessedRecord {
     signals: { openAlex: null, pubmed: null, crossref: null },
     updates: { checked: false, updates: [] },
     relevance: 0.5,
-    stance: null,
-    tier: 'queued',
   };
 }
 
@@ -49,7 +42,7 @@ beforeEach(() => {
 
 describe('LiteratureHistoryList', () => {
   it('renders nothing when there is no cached search', async () => {
-    render(wrap(<LiteratureHistoryList />));
+    renderWithProviders(<LiteratureHistoryList />);
     // Let the async listEntries() lookup resolve before asserting.
     await waitFor(() => {
       expect(screen.queryByText(/recent searches/i)).not.toBeInTheDocument();
@@ -72,7 +65,6 @@ describe('LiteratureHistoryList', () => {
     await writeCache(cacheKey('cats and inflammation', ['pubmed'], 2020, 50), {
       results: cached,
       ranking: 'semantic',
-      hiddenCount: 0,
       rankingNote: null,
       sentQueries: [{ source: 'PubMed', query: 'cats and inflammation' }],
       query: 'cats and inflammation',
@@ -82,7 +74,7 @@ describe('LiteratureHistoryList', () => {
       passageHash: hashPassage('the selected passage'),
     });
 
-    render(wrap(<LiteratureHistoryList />));
+    renderWithProviders(<LiteratureHistoryList />);
 
     const entry = await screen.findByRole('button', { name: /cats and inflammation/i });
     expect(screen.getByText(/recent searches \(1\)/i)).toBeInTheDocument();

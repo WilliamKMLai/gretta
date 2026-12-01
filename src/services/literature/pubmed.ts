@@ -3,37 +3,26 @@
  *
  * Two calls per search, because NCBI splits them: `esearch` returns PMIDs as
  * JSON, `efetch` returns the records as XML. Parsing lives in
- * `pubmed.schemas.ts`; this file owns transport, pacing, and errors.
+ * `pubmed.schemas.ts`; this file owns endpoint assembly, progressive query
+ * relaxation, and errors.
  *
- * NCBI is stricter than the other sources and enforces its limits by blocking,
- * so the conservative default pace in `etiquette.ts` matters more here than
- * anywhere else: unlike Crossref, NCBI does not advertise its limit in response
- * headers, so there is nothing to learn from and the fallback pace is what
- * actually governs. A `tool` and `email` parameter is sent when configured,
- * which is what NCBI asks of clients and what lets an operator contact a user
- * rather than simply blocking them.
+ * NCBI enforces its limits by blocking and does not advertise limits in
+ * response headers, so the conservative default pace in `etiquette.ts` governs.
+ * `tool` and `email` query parameters identify the caller without setting any
+ * headers (keeping requests preflight-free for NCBI).
  */
 import { LiteratureError } from '../../types/errors';
 import type { LiteratureRecord } from '../../types/literature';
-import type { HttpTransport, LiteratureClientConfig, LiteratureSearchClient } from './client.types';
-import {
-  abortableSleep,
-  backoffMs,
-  minIntervalMs,
-  parseRateLimit,
-  throwIfAborted,
-} from './etiquette';
+import type { LiteratureClientConfig, LiteratureSearchClient } from './client.types';
+import { createPacedRequester } from './etiquette';
 import { queryText, type ApprovedQuery } from './query';
 import { parseArticleSet, parsePmidList, type PubMedArticle } from './pubmed.schemas';
 
 const DEFAULT_BASE_URL = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils';
 const DEFAULT_TIMEOUT_MS = 20_000;
-const MAX_ATTEMPTS = 3;
 
 /** Identifies the caller to NCBI, which asks every client to name itself. */
 const TOOL_NAME = 'gretta';
-
-const defaultTransport: HttpTransport = (url, init) => fetch(url, init);
 
 /** A PubMed search result: records plus the MEDLINE status per PMID. */
 export interface PubMedSearchResult {
@@ -52,13 +41,8 @@ export interface PubMedClient extends LiteratureSearchClient {
 }
 
 export function createPubMedClient(config: LiteratureClientConfig = {}): PubMedClient {
-  const transport = config.transport ?? defaultTransport;
-  const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const baseUrl = config.baseUrl ?? DEFAULT_BASE_URL;
   const contactEmail = config.contactEmail ?? null;
-
-  let pacingMs = config.initialPacingMs ?? minIntervalMs(null);
-  let lastRequestAt = 0;
 
   function identify(path: string): string {
     const separator = path.includes('?') ? '&' : '?';
@@ -67,78 +51,19 @@ export function createPubMedClient(config: LiteratureClientConfig = {}): PubMedC
     return `${baseUrl}${path}${separator}tool=${TOOL_NAME}${contact}`;
   }
 
-  async function request(path: string, signal?: AbortSignal): Promise<string> {
-    const url = identify(path);
+  // No headers at all: keeps it a simple cross-origin GET with no preflight.
+  const requestText = createPacedRequester<string>({
+    source: 'pubmed',
+    label: 'PubMed',
+    parseResponse: (response) => response.text(),
+    invalidResponseMessage: 'PubMed returned a response that could not be read.',
+    transport: config.transport,
+    timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    initialPacingMs: config.initialPacingMs,
+  });
 
-    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-      throwIfAborted(signal);
-      const elapsed = Date.now() - lastRequestAt;
-      if (elapsed < pacingMs) await abortableSleep(pacingMs - elapsed, signal);
-
-      const controller = new AbortController();
-      const onAbort = (): void => {
-        controller.abort();
-      };
-      if (signal !== undefined) {
-        if (signal.aborted) onAbort();
-        else signal.addEventListener('abort', onAbort, { once: true });
-      }
-      const timer = setTimeout(onAbort, timeoutMs);
-
-      let response: Response;
-      try {
-        // No headers at all: this is a simple cross-origin GET, which is what
-        // keeps it free of a preflight NCBI would not answer.
-        response = await transport(url, { method: 'GET', signal: controller.signal });
-      } catch (cause) {
-        if (signal?.aborted === true) throw cause;
-        throw new LiteratureError('offline', 'pubmed', 'Could not reach PubMed.', { cause });
-      } finally {
-        clearTimeout(timer);
-        lastRequestAt = Date.now();
-        signal?.removeEventListener('abort', onAbort);
-      }
-
-      // NCBI does not advertise a limit, so this almost always keeps the
-      // conservative fallback pace — which is the intent.
-      pacingMs = minIntervalMs(parseRateLimit(response.headers));
-
-      if (response.status === 429 || response.status >= 500) {
-        if (attempt === MAX_ATTEMPTS - 1) {
-          throw new LiteratureError(
-            response.status === 429 ? 'rate-limited' : 'http',
-            'pubmed',
-            `PubMed is rate-limiting or unavailable (HTTP ${String(response.status)}).`,
-            { code: String(response.status) },
-          );
-        }
-        await abortableSleep(backoffMs(attempt, response.headers.get('Retry-After')), signal);
-        continue;
-      }
-
-      if (!response.ok) {
-        throw new LiteratureError(
-          'http',
-          'pubmed',
-          `PubMed returned HTTP ${String(response.status)}.`,
-          { code: String(response.status) },
-        );
-      }
-
-      try {
-        return await response.text();
-      } catch (cause) {
-        throw new LiteratureError(
-          'invalid-response',
-          'pubmed',
-          'PubMed returned a response that could not be read.',
-          { cause },
-        );
-      }
-    }
-
-    throw new LiteratureError('http', 'pubmed', 'PubMed did not respond successfully.');
-  }
+  const request = (path: string, signal?: AbortSignal): Promise<string> =>
+    requestText(identify(path), signal);
 
   async function findIds(term: string, retmax: number, signal?: AbortSignal): Promise<string[]> {
     const path =
@@ -167,16 +92,9 @@ export function createPubMedClient(config: LiteratureClientConfig = {}): PubMedC
 
     /*
      * Progressive relaxation, because PubMed's Automatic Term Mapping ANDs
-     * every term it is given. A twelve-keyword query derived from a passage
-     * therefore asks for one paper containing all twelve, and returns nothing —
-     * which is exactly what happened with PubMed enabled alone, while Crossref
-     * (a scored relevance match) returned results for the same string. Same
-     * query, opposite semantics.
-     *
-     * The strict form is tried first because when it does match, it matches
-     * well. Only when it comes back empty are the terms OR'd, which hands the
-     * ranking to PubMed's Best Match model rather than to a conjunction no
-     * paper can satisfy.
+     * every term it is given. The strict form is tried first because when it
+     * matches, it matches well; only when it comes back empty are the terms
+     * OR'd, handing the ranking to PubMed's Best Match model.
      */
     let ids = await findIds(term, retmax, signal);
 

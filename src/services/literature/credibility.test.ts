@@ -5,12 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { CredibilitySignals, UpdateStatus } from '../../types/literature';
-import {
-  assessUpdates,
-  canReportClear,
-  describeCredibility,
-  verificationStatus,
-} from './credibility';
+import { assessUpdates, describeCredibility, verificationStatus } from './credibility';
 
 const nothingChecked: CredibilitySignals = { openAlex: null, pubmed: null, crossref: null };
 
@@ -134,21 +129,13 @@ describe('describeCredibility', () => {
     expect(badge?.detail).toContain('not this paper');
   });
 
-  it('shows the raw citation count, which researchers read directly', () => {
-    const badge = describeCredibility(reputable).find((entry) => entry.id === 'citations');
-    expect(badge?.label).toBe('412 citations');
-    // The caveat travels with the number: a raw count rewards age.
-    expect(badge?.detail).toContain('within a publication');
-  });
-
-  it('shows field-weighted impact alongside it, which a raw count cannot give', () => {
+  it('shows field-weighted impact, which a raw count cannot give', () => {
     const badge = describeCredibility(reputable).find((entry) => entry.id === 'fwci');
     expect(badge?.label).toBe('3.2× field average');
   });
 
   it('omits citation badges entirely when OpenAlex was not consulted', () => {
     const ids = describeCredibility(nothingChecked).map((badge) => badge.id);
-    expect(ids).not.toContain('citations');
     expect(ids).not.toContain('fwci');
   });
 
@@ -254,15 +241,5 @@ describe('assessUpdates', () => {
       'retraction',
       'expression-of-concern',
     ]);
-  });
-});
-
-describe('canReportClear', () => {
-  it('refuses to present an unchecked record as clear', () => {
-    expect(canReportClear({ checked: false, updates: [] })).toBe(false);
-  });
-
-  it('allows a clear report once the check has actually run', () => {
-    expect(canReportClear({ checked: true, updates: [] })).toBe(true);
   });
 });

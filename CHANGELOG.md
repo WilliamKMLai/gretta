@@ -202,9 +202,9 @@ this changelog started tracking day-to-day changes individually.
 - Context budgeting: a self-calibrating token estimator and deterministic trimming policy
   that never silently drops a cited excerpt.
 - Markdown-aware output rendering and insertion.
-- Scholarly literature search across PubMed, Crossref, bioRxiv, and medRxiv, re-ranked
-  on-device with credibility signals and retraction/correction flagging — off by default,
-  opt-in per source.
+- Scholarly literature search across PubMed, bioRxiv, medRxiv, and OpenAlex (with Crossref
+  backing preprints and retraction/correction checks), re-ranked on-device with credibility
+  signals and retraction/correction flagging — off by default, opt-in per source.
 - A validated settings panel: Ollama connection, sampling parameters, context length,
   embedding model, and theming.
 

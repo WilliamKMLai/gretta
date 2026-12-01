@@ -8,7 +8,6 @@ import { describe, expect, it } from 'vitest';
 import type { RetrievedChunk } from '../../../types/knowledgebase';
 import { IMAGE_TOKEN_ESTIMATE, MAX_EXCERPT_SHARE, allocateBudget, describeBudget } from './budget';
 import { EXCERPT_PREAMBLE } from './knowledgeBaseProvider';
-import type { ContextBlock } from './provider';
 
 const chunk = (source: string, score: number, size = 200): RetrievedChunk => ({
   collectionId: 'refs',
@@ -18,19 +17,12 @@ const chunk = (source: string, score: number, size = 200): RetrievedChunk => ({
   score,
 });
 
-const block = (sources: RetrievedChunk[]): ContextBlock => ({
-  providerId: 'knowledge-base',
-  label: 'Excerpts',
-  text: sources.map((s) => s.text).join('\n\n'),
-  sources,
-});
-
 const base = {
   contextLength: 4096,
   reservePct: 25,
   instruction: 'Rewrite this abstract',
   documentContext: null as string | null,
-  blocks: [] as ContextBlock[],
+  chunks: [] as RetrievedChunk[],
   charsPerToken: 4,
 };
 
@@ -44,32 +36,33 @@ describe('allocateBudget', () => {
     const result = allocateBudget({
       ...base,
       documentContext: 'a short document',
-      blocks: [block([chunk('a.pdf', 0.9)])],
+      chunks: [chunk('a.pdf', 0.9)],
     });
     expect(result.trimmed).toEqual([]);
     expect(result.overflow).toBe(false);
     expect(result.documentContext).toBe('a short document');
-    expect(result.blocks).toHaveLength(1);
+    expect(result.chunks).toHaveLength(1);
+    expect(result.excerptsText).toContain(EXCERPT_PREAMBLE);
   });
 
   it('trims the document before touching excerpts', () => {
     const result = allocateBudget({
       ...base,
       documentContext: 'd'.repeat(100_000),
-      blocks: [block([chunk('a.pdf', 0.9)])],
+      chunks: [chunk('a.pdf', 0.9)],
     });
     expect(result.trimmed.some((note) => note.kind.startsWith('document'))).toBe(true);
     expect(result.trimmed.some((note) => note.kind === 'excerpt-dropped')).toBe(false);
-    expect(result.blocks[0]?.sources).toHaveLength(1);
+    expect(result.chunks).toHaveLength(1);
   });
 
   it('keeps the excerpts intact even when the document is enormous', () => {
     const result = allocateBudget({
       ...base,
       documentContext: 'd'.repeat(500_000),
-      blocks: [block([chunk('a.pdf', 0.9), chunk('b.pdf', 0.8)])],
+      chunks: [chunk('a.pdf', 0.9), chunk('b.pdf', 0.8)],
     });
-    expect(result.blocks[0]?.sources.map((s) => s.source)).toEqual(['a.pdf', 'b.pdf']);
+    expect(result.chunks.map((s) => s.source)).toEqual(['a.pdf', 'b.pdf']);
     expect(result.overflow).toBe(false);
   });
 
@@ -77,11 +70,8 @@ describe('allocateBudget', () => {
     const many = Array.from({ length: 60 }, (_, i) =>
       chunk(`p${String(i)}.pdf`, 0.9 - i * 0.01, 900),
     );
-    const result = allocateBudget({ ...base, blocks: [block(many)] });
-    const used = result.blocks.reduce(
-      (sum, b) => sum + Math.ceil((b.label.length + 1 + b.text.length) / 4),
-      0,
-    );
+    const result = allocateBudget({ ...base, chunks: many });
+    const used = Math.ceil(result.excerptsText.length / 4);
     expect(used).toBeLessThanOrEqual(Math.floor(result.limitTokens * MAX_EXCERPT_SHARE));
     expect(result.trimmed.some((note) => note.kind === 'excerpt-dropped')).toBe(true);
   });
@@ -90,35 +80,30 @@ describe('allocateBudget', () => {
     const many = Array.from({ length: 40 }, (_, i) =>
       chunk(`p${String(i)}.pdf`, 1 - i * 0.02, 900),
     );
-    const result = allocateBudget({ ...base, blocks: [block(many)] });
-    const kept = result.blocks[0]?.sources.map((s) => s.score) ?? [];
-    // whatever survived must all outrank whatever went
+    const result = allocateBudget({ ...base, chunks: many });
+    const kept = result.chunks.map((s) => s.score);
     expect(Math.min(...kept)).toBeGreaterThan(0.2);
   });
 
-  it('re-renders block text so citations and text can never disagree', () => {
+  it('re-renders excerpt text so citations and surviving chunks never disagree', () => {
     const many = Array.from({ length: 40 }, (_, i) =>
       chunk(`p${String(i)}.pdf`, 1 - i * 0.02, 900),
     );
-    const result = allocateBudget({ ...base, blocks: [block(many)] });
-    const kept = result.blocks[0];
-    expect(kept).toBeDefined();
-    expect(kept?.text).toContain(EXCERPT_PREAMBLE);
-    expect(kept?.text).toContain('[1] p0.pdf, ¶1');
-    for (const source of kept?.sources ?? []) {
-      expect(kept?.text).toContain(source.source);
+    const result = allocateBudget({ ...base, chunks: many });
+    expect(result.excerptsText).toContain(EXCERPT_PREAMBLE);
+    expect(result.excerptsText).toContain('[1] p0.pdf, ¶1');
+    for (const source of result.chunks) {
+      expect(result.excerptsText).toContain(source.source);
     }
   });
 
   it('drops the document entirely when a long instruction leaves it no room', () => {
-    // The excerpt cap guarantees the document usually keeps *some* room, so the
-    // drop path needs an instruction that alone consumes most of the budget.
     const many = Array.from({ length: 30 }, (_, i) => chunk(`p${String(i)}.pdf`, 0.9, 800));
     const result = allocateBudget({
       ...base,
       instruction: 'i'.repeat(9000), // ~2250 tokens of a 3072 budget
       documentContext: 'd'.repeat(100_000),
-      blocks: [block(many)],
+      chunks: many,
     });
     expect(result.trimmed.some((note) => note.kind === 'document-dropped')).toBe(true);
     expect(result.documentContext).toBeNull();
@@ -149,12 +134,11 @@ describe('allocateBudget', () => {
     expect(generous.estimatedTokens).toBeLessThan(dense.estimatedTokens);
   });
 
-  it('never mutates the caller’s blocks', () => {
-    const many = Array.from({ length: 40 }, (_, i) => chunk(`p${String(i)}.pdf`, 0.9, 900));
-    const input = [block(many)];
-    const snapshot = input[0]?.sources.length;
-    allocateBudget({ ...base, blocks: input });
-    expect(input[0]?.sources.length).toBe(snapshot);
+  it('never mutates the caller’s chunks', () => {
+    const input = Array.from({ length: 40 }, (_, i) => chunk(`p${String(i)}.pdf`, 0.9, 900));
+    const snapshot = input.length;
+    allocateBudget({ ...base, chunks: input });
+    expect(input.length).toBe(snapshot);
   });
 });
 
@@ -173,24 +157,18 @@ describe('attached images (ADR-034)', () => {
   });
 
   it('gives up excerpts to make room for an image, not the other way round', () => {
-    // An image the user attached is the subject of the question; an excerpt is
-    // supporting material. The excerpt is what yields.
-    //
     // Sized so the excerpts sit just under their own share cap (~1536 tokens of
-    // a 3072 budget) and only tip over once the image's 1600 is charged — so
-    // this exercises the image pushing them out, not the cap doing it anyway.
-    const blocks = [block([chunk('a.pdf', 0.9, 3000), chunk('b.pdf', 0.4, 3000)])];
-    const withoutImage = allocateBudget({ ...base, blocks });
+    // a 3072 budget) and only tip over once the image's 1600 is charged.
+    const chunks = [chunk('a.pdf', 0.9, 2800), chunk('b.pdf', 0.4, 2800)];
+    const withoutImage = allocateBudget({ ...base, chunks });
     expect(withoutImage.trimmed).toEqual([]);
 
-    const withImage = allocateBudget({ ...base, blocks, imageCount: 1 });
+    const withImage = allocateBudget({ ...base, chunks, imageCount: 1 });
     expect(withImage.trimmed.some((note) => note.kind === 'excerpt-dropped')).toBe(true);
-    expect(withImage.blocks[0]?.sources.map((s) => s.source)).toEqual(['a.pdf']);
+    expect(withImage.chunks.map((s) => s.source)).toEqual(['a.pdf']);
   });
 
   it('reports overflow rather than silently dropping an image that cannot fit', () => {
-    // The failure ADR-025 exists to prevent, arriving through the image door:
-    // Ollama would trim the prompt from the front without saying anything.
     const result = allocateBudget({ ...base, contextLength: 1024, imageCount: 2 });
     expect(result.overflow).toBe(true);
     expect(describeBudget(result)).toMatch(/context/i);

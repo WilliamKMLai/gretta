@@ -1,6 +1,5 @@
-import { FluentProvider, Toaster, webLightTheme } from '@fluentui/react-components';
-import { render, screen } from '@testing-library/react';
-import { APP_TOASTER_ID } from '../../../components/toaster';
+import { screen } from '@testing-library/react';
+import { renderWithProviders } from '../../../../tests/renderWithProviders';
 import { MAX_ATTACHMENTS, useAttachmentsStore } from '../attachments.store';
 import { ImageAttachButton } from './ImageAttachButton';
 
@@ -21,12 +20,7 @@ describe('ImageAttachButton', () => {
       })),
     );
 
-    render(
-      <FluentProvider theme={webLightTheme}>
-        <Toaster toasterId={APP_TOASTER_ID} />
-        <ImageAttachButton />
-      </FluentProvider>,
-    );
+    renderWithProviders(<ImageAttachButton />);
 
     const button = screen.getByRole('button', { name: 'Attach an image' });
     expect(button).toHaveAttribute('aria-disabled', 'true');

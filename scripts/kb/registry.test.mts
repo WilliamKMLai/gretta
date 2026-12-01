@@ -54,7 +54,6 @@ function createFakeStore(collections: CollectionRow[]) {
     saveFigureImage: vi.fn(),
     saveFigureDescription: vi.fn(),
     updateChunkForFigure: vi.fn(),
-    undescribedFigures: vi.fn(() => []),
     chunksByRowIds: vi.fn((rowIds: number[]): ChunkRow[] =>
       rowIds.map((rowId) => ({
         rowId,

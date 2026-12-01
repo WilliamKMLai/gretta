@@ -622,9 +622,9 @@ if [ "$DRY_RUN" -eq 0 ] && pgrep -x "Microsoft Word" >/dev/null 2>&1; then
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
-  dry "Would run '${NODE_BIN} ${REPO_ROOT}/scripts/setup.mjs'"
+  dry "Would run '${NODE_BIN} ${REPO_ROOT}/scripts/setup.mjs --certs-only'"
 else
-  (cd "$REPO_ROOT" && GRETTA_FROM_INSTALLER=1 "$NODE_BIN" "${REPO_ROOT}/scripts/setup.mjs")
+  (cd "$REPO_ROOT" && "$NODE_BIN" "${REPO_ROOT}/scripts/setup.mjs" --certs-only)
 fi
 
 poll_daemon_health() {

@@ -23,6 +23,7 @@ import { homedir, platform } from 'node:os';
 import { dirname, join, resolve, win32 } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { isDistStale } from './serve-local.mjs';
 import { sideloadManifest } from './start.mjs';
 
 export const MAC_SERVICE_LABEL = 'com.gretta.local';
@@ -564,8 +565,7 @@ function runCli(argv = process.argv.slice(2)) {
   // Ensure a fresh production bundle exists before registering the service so
   // GRETTA serves immediately when Word opens.
   if (subcommand === 'install') {
-    const taskpaneDist = join(defaultRepoRoot, 'dist', 'taskpane.html');
-    if (!existsSync(taskpaneDist)) {
+    if (isDistStale(defaultRepoRoot)) {
       console.log('Building production bundle for the background daemon…');
       const viteBin = join(defaultRepoRoot, 'node_modules', 'vite', 'bin', 'vite.js');
       const build = spawnSync(process.execPath, [viteBin, 'build'], {

@@ -20,6 +20,7 @@
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { MAX_SCAN_ITERATIONS, extractBraceArg } from '../brace-scan.mts';
+import { escapeRegExp } from './normalize.mts';
 
 /** Expansion rounds before a self-referential macro is left as literal text
  * (it then falls through pass 2's "unknown command" handling and disappears
@@ -180,10 +181,6 @@ export function fingerprintMacroTable(table: MacroTable): string {
     .map(([name, def]) => `${name} ${String(def.params)} ${def.defaultFirstArg ?? ''} ${def.body}`)
     .join('');
   return createHash('sha256').update(serialized).digest('hex').slice(0, 32);
-}
-
-function escapeRegExp(name: string): string {
-  return name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
 /**

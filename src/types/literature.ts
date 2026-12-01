@@ -161,29 +161,6 @@ export interface UpdateStatus {
   updates: WorkUpdate[];
 }
 
-/** Local stance classification (ADR-029). Advisory triage, never evidence. */
-export type Stance = 'supports' | 'contradicts' | 'mixed' | 'unclear';
-
-export interface StanceAssessment {
-  stance: Stance;
-  /**
-   * Verbatim span quoted from the abstract. Verified to occur in the abstract
-   * before display; a span that does not is discarded as fabrication (ADR-029).
-   */
-  evidence: string;
-  /** Model that produced it, so a label can be re-read in light of its author. */
-  model: string;
-  assessedAt: string;
-}
-
-/**
- * How far a record has travelled toward being usable as context (ADR-028).
- * `queued` records never enter a prompt; only `verified` ones do, and they do
- * it as ordinary knowledge-base documents rather than through any literature
- * code path.
- */
-export type TrustTier = 'queued' | 'verified';
-
 /** A record plus everything GRETTA has learned about it. */
 export interface AssessedRecord {
   record: LiteratureRecord;
@@ -191,16 +168,4 @@ export interface AssessedRecord {
   updates: UpdateStatus;
   /** Cosine similarity to the user's passage, 0..1; null when not re-ranked. */
   relevance: number | null;
-  /** null until the user asks for it — stance is on demand (ADR-029). */
-  stance: StanceAssessment | null;
-  tier: TrustTier;
-}
-
-/** Open-access availability, which decides whether ingest is even offered. */
-export interface OpenAccessLocation {
-  url: string;
-  /** SPDX-ish licence string when the source declares one. */
-  license: string | null;
-  /** Host the PDF would be fetched from; checked against the allowlist. */
-  host: string;
 }

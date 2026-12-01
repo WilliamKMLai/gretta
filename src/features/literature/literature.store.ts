@@ -65,8 +65,6 @@ export interface LiteratureState {
   fromYear: number | null;
   results: AssessedRecord[];
   ranking: RankingMode;
-  /** Results hidden behind the "limited verification" disclosure (ADR-029). */
-  hiddenCount: number;
   /**
    * Why ranking fell back, in the user's terms. Null when it did not.
    * A silent fallback tells the user their results are unranked without telling
@@ -96,7 +94,6 @@ export interface LiteratureState {
   setResults: (
     results: AssessedRecord[],
     ranking: RankingMode,
-    hiddenCount: number,
     rankingNote: string | null,
     sentQueries: SourceQuery[],
     failedSources: FailedSource[],
@@ -111,7 +108,6 @@ const EMPTY = {
   fromYear: null as number | null,
   results: [] as AssessedRecord[],
   ranking: 'source-order' as RankingMode,
-  hiddenCount: 0,
   rankingNote: null as string | null,
   sentQueries: [] as SourceQuery[],
   failedSources: [] as FailedSource[],
@@ -147,11 +143,10 @@ export const useLiteratureStore = create<LiteratureState>()((set) => ({
   setError: (error) => {
     set(error === null ? { error: null } : { error, phase: 'error' });
   },
-  setResults: (results, ranking, hiddenCount, rankingNote, sentQueries, failedSources) => {
+  setResults: (results, ranking, rankingNote, sentQueries, failedSources) => {
     set({
       results,
       ranking,
-      hiddenCount,
       rankingNote,
       sentQueries,
       failedSources,

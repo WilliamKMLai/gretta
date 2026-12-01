@@ -38,14 +38,6 @@ import { useDocumentActions } from '../useDocumentActions';
 const COPY_SHORTCUTS = 'Control+Shift+C Meta+Shift+C';
 const INSERT_SHORTCUTS = 'Control+Shift+I Meta+Shift+I';
 
-const COPY_TOOLTIP = 'Copy Markdown (⌘/Ctrl+Shift+C)';
-const INSERT_TOOLTIP = 'Insert plain text at cursor / after selection (⌘/Ctrl+Shift+I)';
-const REPLACE_TOOLTIP = 'Replace selected text in Word with plain text';
-const REPLACE_TRACKED_TOOLTIP = 'Replace selected text in Word as a tracked change';
-const APPEND_TOOLTIP = 'Append plain text to the end of the document';
-const COMMENT_TOOLTIP = 'Add as a Word comment on selection';
-const REFINE_TOOLTIP = 'Write how to change it, then refine — this starts a new generation';
-
 const useStyles = makeStyles({
   root: {
     display: 'flex',
@@ -65,6 +57,19 @@ export interface ResultActionsBarProps {
   refineDisabled: boolean;
   /** Short pane: collapse the secondary actions into a menu (ADR-027). */
   compact?: boolean;
+}
+
+interface ActionSpec {
+  id: string;
+  label: string;
+  compactLabel?: string;
+  tooltip: string;
+  icon: ReactElement;
+  shortcuts?: string;
+  inlineInCompact?: boolean;
+  disabled?: boolean;
+  visible?: boolean;
+  onClick: () => void;
 }
 
 export function ResultActionsBar({
@@ -106,9 +111,6 @@ export function ResultActionsBar({
   const applyToDocument = (
     kind: 'insert' | 'replace' | 'replace-tracked' | 'append' | 'comment',
   ): void => {
-    // Word receives plain text (§13.1), so Markdown syntax is resolved to
-    // readable prose first — otherwise a manuscript gets literal `**bold**`
-    // and `## Heading` (ADR-026).
     const forDocument = markdownToPlainText(text);
     const run =
       kind === 'replace'
@@ -126,40 +128,124 @@ export function ResultActionsBar({
     });
   };
 
-  /**
-   * Short pane: six+ buttons wrap onto multiple rows and cost vertical space
-   * that the result needs more (ADR-027). Copy and Insert stay inline — they
-   * are the ones people reach for — and the rest move into a menu.
-   */
+  const actionSpecs: readonly ActionSpec[] = [
+    {
+      id: 'copy',
+      label: 'Copy',
+      tooltip: 'Copy Markdown (⌘/Ctrl+Shift+C)',
+      icon: <CopyRegular />,
+      shortcuts: COPY_SHORTCUTS,
+      inlineInCompact: true,
+      onClick: () => {
+        void actions.copy(text);
+      },
+    },
+    {
+      id: 'replace',
+      label: 'Replace',
+      compactLabel: 'Replace selection',
+      tooltip: 'Replace selected text in Word with plain text',
+      icon: <ClipboardTextEditRegular />,
+      onClick: () => {
+        applyToDocument('replace');
+      },
+    },
+    {
+      id: 'replace-tracked',
+      label: 'Replace (tracked change)',
+      tooltip: 'Replace selected text in Word as a tracked change',
+      icon: <TextEditStyleRegular />,
+      visible: actions.trackedChangesSupported,
+      onClick: () => {
+        applyToDocument('replace-tracked');
+      },
+    },
+    {
+      id: 'refine',
+      label: 'Refine',
+      tooltip: 'Write how to change it, then refine — this starts a new generation',
+      icon: <ArrowSyncRegular />,
+      disabled: refineDisabled,
+      onClick: onRefine,
+    },
+    {
+      id: 'insert',
+      label: 'Insert',
+      tooltip: 'Insert plain text at cursor / after selection (⌘/Ctrl+Shift+I)',
+      icon: <InsertRegular />,
+      shortcuts: INSERT_SHORTCUTS,
+      inlineInCompact: true,
+      onClick: () => {
+        applyToDocument('insert');
+      },
+    },
+    {
+      id: 'append',
+      label: 'Append to end of document',
+      tooltip: 'Append plain text to the end of the document',
+      icon: <DocumentAddRegular />,
+      onClick: () => {
+        applyToDocument('append');
+      },
+    },
+    {
+      id: 'comment',
+      label: 'Comment',
+      tooltip: 'Add as a Word comment on selection',
+      icon: <CommentAddRegular />,
+      visible: actions.commentsSupported,
+      onClick: () => {
+        applyToDocument('comment');
+      },
+    },
+  ];
+
+  const exportItems = [
+    {
+      id: 'export-md',
+      label: 'Markdown (.md)',
+      compactLabel: 'Export Markdown (.md)',
+      onClick: exportMarkdown,
+    },
+    {
+      id: 'export-json',
+      label: 'JSON (.json)',
+      compactLabel: 'Export JSON (.json)',
+      onClick: exportJson,
+    },
+  ] as const;
+
+  const visibleActions = actionSpecs.filter((item) => item.visible !== false);
+
+  const renderButton = (item: ActionSpec): ReactElement => (
+    <Tooltip key={item.id} content={item.tooltip} relationship="description" withArrow>
+      <Button
+        size="small"
+        icon={item.icon}
+        disabled={disabled || item.disabled === true}
+        {...(item.shortcuts !== undefined ? { 'aria-keyshortcuts': item.shortcuts } : {})}
+        onClick={item.onClick}
+      >
+        {item.label}
+      </Button>
+    </Tooltip>
+  );
+
+  const renderMenuItem = (item: ActionSpec): ReactElement => (
+    <Tooltip key={item.id} content={item.tooltip} relationship="description" withArrow>
+      <MenuItem icon={item.icon} disabled={item.disabled === true} onClick={item.onClick}>
+        {item.compactLabel ?? item.label}
+      </MenuItem>
+    </Tooltip>
+  );
+
+  // Short pane: keep Copy and Insert inline and collapse secondary actions into More (ADR-027).
   if (compact) {
+    const inlineActions = visibleActions.filter((item) => item.inlineInCompact === true);
+    const overflowActions = visibleActions.filter((item) => item.inlineInCompact !== true);
     return (
       <Toolbar className={styles.root} size="small" aria-label="Result actions">
-        <Tooltip content={COPY_TOOLTIP} relationship="description" withArrow>
-          <Button
-            size="small"
-            icon={<CopyRegular />}
-            disabled={disabled}
-            aria-keyshortcuts={COPY_SHORTCUTS}
-            onClick={() => {
-              void actions.copy(text);
-            }}
-          >
-            Copy
-          </Button>
-        </Tooltip>
-        <Tooltip content={INSERT_TOOLTIP} relationship="description" withArrow>
-          <Button
-            size="small"
-            icon={<InsertRegular />}
-            disabled={disabled}
-            aria-keyshortcuts={INSERT_SHORTCUTS}
-            onClick={() => {
-              applyToDocument('insert');
-            }}
-          >
-            Insert
-          </Button>
-        </Tooltip>
+        {inlineActions.map(renderButton)}
         <Menu>
           <MenuTrigger disableButtonEnhancement>
             <MenuButton size="small" icon={<MoreHorizontalRegular />} disabled={disabled}>
@@ -168,61 +254,12 @@ export function ResultActionsBar({
           </MenuTrigger>
           <MenuPopover>
             <MenuList>
-              <Tooltip content={REPLACE_TOOLTIP} relationship="description" withArrow>
-                <MenuItem
-                  icon={<ClipboardTextEditRegular />}
-                  onClick={() => {
-                    applyToDocument('replace');
-                  }}
-                >
-                  Replace selection
+              {overflowActions.map(renderMenuItem)}
+              {exportItems.map((item) => (
+                <MenuItem key={item.id} icon={<ArrowDownloadRegular />} onClick={item.onClick}>
+                  {item.compactLabel}
                 </MenuItem>
-              </Tooltip>
-              {actions.trackedChangesSupported ? (
-                <Tooltip content={REPLACE_TRACKED_TOOLTIP} relationship="description" withArrow>
-                  <MenuItem
-                    icon={<TextEditStyleRegular />}
-                    onClick={() => {
-                      applyToDocument('replace-tracked');
-                    }}
-                  >
-                    Replace (tracked change)
-                  </MenuItem>
-                </Tooltip>
-              ) : null}
-              <Tooltip content={APPEND_TOOLTIP} relationship="description" withArrow>
-                <MenuItem
-                  icon={<DocumentAddRegular />}
-                  onClick={() => {
-                    applyToDocument('append');
-                  }}
-                >
-                  Append to end of document
-                </MenuItem>
-              </Tooltip>
-              <Tooltip content={REFINE_TOOLTIP} relationship="description" withArrow>
-                <MenuItem icon={<ArrowSyncRegular />} disabled={refineDisabled} onClick={onRefine}>
-                  Refine
-                </MenuItem>
-              </Tooltip>
-              {actions.commentsSupported ? (
-                <Tooltip content={COMMENT_TOOLTIP} relationship="description" withArrow>
-                  <MenuItem
-                    icon={<CommentAddRegular />}
-                    onClick={() => {
-                      applyToDocument('comment');
-                    }}
-                  >
-                    Comment
-                  </MenuItem>
-                </Tooltip>
-              ) : null}
-              <MenuItem icon={<ArrowDownloadRegular />} onClick={exportMarkdown}>
-                Export Markdown (.md)
-              </MenuItem>
-              <MenuItem icon={<ArrowDownloadRegular />} onClick={exportJson}>
-                Export JSON (.json)
-              </MenuItem>
+              ))}
             </MenuList>
           </MenuPopover>
         </Menu>
@@ -232,94 +269,7 @@ export function ResultActionsBar({
 
   return (
     <Toolbar className={styles.root} size="small" aria-label="Result actions">
-      <Tooltip content={COPY_TOOLTIP} relationship="description" withArrow>
-        <Button
-          size="small"
-          icon={<CopyRegular />}
-          disabled={disabled}
-          aria-keyshortcuts={COPY_SHORTCUTS}
-          onClick={() => {
-            void actions.copy(text);
-          }}
-        >
-          Copy
-        </Button>
-      </Tooltip>
-      <Tooltip content={REPLACE_TOOLTIP} relationship="description" withArrow>
-        <Button
-          size="small"
-          icon={<ClipboardTextEditRegular />}
-          disabled={disabled}
-          onClick={() => {
-            applyToDocument('replace');
-          }}
-        >
-          Replace
-        </Button>
-      </Tooltip>
-      {actions.trackedChangesSupported ? (
-        <Tooltip content={REPLACE_TRACKED_TOOLTIP} relationship="description" withArrow>
-          <Button
-            size="small"
-            icon={<TextEditStyleRegular />}
-            disabled={disabled}
-            onClick={() => {
-              applyToDocument('replace-tracked');
-            }}
-          >
-            Replace (tracked change)
-          </Button>
-        </Tooltip>
-      ) : null}
-      <Tooltip content={REFINE_TOOLTIP} relationship="description" withArrow>
-        <Button
-          size="small"
-          icon={<ArrowSyncRegular />}
-          disabled={disabled || refineDisabled}
-          onClick={onRefine}
-        >
-          Refine
-        </Button>
-      </Tooltip>
-      <Tooltip content={INSERT_TOOLTIP} relationship="description" withArrow>
-        <Button
-          size="small"
-          icon={<InsertRegular />}
-          disabled={disabled}
-          aria-keyshortcuts={INSERT_SHORTCUTS}
-          onClick={() => {
-            applyToDocument('insert');
-          }}
-        >
-          Insert
-        </Button>
-      </Tooltip>
-      <Tooltip content={APPEND_TOOLTIP} relationship="description" withArrow>
-        <Button
-          size="small"
-          icon={<DocumentAddRegular />}
-          disabled={disabled}
-          onClick={() => {
-            applyToDocument('append');
-          }}
-        >
-          Append to end of document
-        </Button>
-      </Tooltip>
-      {actions.commentsSupported ? (
-        <Tooltip content={COMMENT_TOOLTIP} relationship="description" withArrow>
-          <Button
-            size="small"
-            icon={<CommentAddRegular />}
-            disabled={disabled}
-            onClick={() => {
-              applyToDocument('comment');
-            }}
-          >
-            Comment
-          </Button>
-        </Tooltip>
-      ) : null}
+      {visibleActions.map(renderButton)}
       <Menu>
         <MenuTrigger disableButtonEnhancement>
           <MenuButton size="small" icon={<ArrowDownloadRegular />} disabled={disabled}>
@@ -328,8 +278,11 @@ export function ResultActionsBar({
         </MenuTrigger>
         <MenuPopover>
           <MenuList>
-            <MenuItem onClick={exportMarkdown}>Markdown (.md)</MenuItem>
-            <MenuItem onClick={exportJson}>JSON (.json)</MenuItem>
+            {exportItems.map((item) => (
+              <MenuItem key={item.id} onClick={item.onClick}>
+                {item.label}
+              </MenuItem>
+            ))}
           </MenuList>
         </MenuPopover>
       </Menu>

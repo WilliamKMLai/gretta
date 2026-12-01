@@ -1,10 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { FluentProvider, Toaster, webLightTheme } from '@fluentui/react-components';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement } from 'react';
 import { vi } from 'vitest';
-import { APP_TOASTER_ID } from '../../components/toaster';
+import {
+  renderWithProviders,
+  type RenderWithProvidersResult,
+} from '../../../tests/renderWithProviders';
 import { abortActiveGeneration, useAttachmentsStore, useStreamStore } from '../../features/ai';
 import { useHistoryStore } from '../../features/history';
 import { KB_BINDING_KEY, useKnowledgeBaseStore } from '../../features/knowledgebase';
@@ -71,18 +71,8 @@ function makeChatClient(requests: ChatRequest[], responseText = 'Generated resul
   };
 }
 
-function renderChatView(): ReturnType<typeof render> {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    (
-      <FluentProvider theme={webLightTheme}>
-        <QueryClientProvider client={queryClient}>
-          <Toaster toasterId={APP_TOASTER_ID} />
-          <ChatView hostInfo={BROWSER_HOST} />
-        </QueryClientProvider>
-      </FluentProvider>
-    ) as ReactElement,
-  );
+function renderChatView(): RenderWithProvidersResult {
+  return renderWithProviders(<ChatView hostInfo={BROWSER_HOST} />);
 }
 
 beforeEach(() => {

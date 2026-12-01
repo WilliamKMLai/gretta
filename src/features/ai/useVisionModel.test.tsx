@@ -1,12 +1,14 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { createTestQueryClient } from '../../../tests/renderWithProviders';
 import { initServices, setServices } from '../../app/services';
 import type { HostInfo } from '../../services/office';
 import type { OllamaClient, OllamaModel, OllamaModelDetails } from '../../services/ollama';
 import { OllamaError } from '../../types/errors';
+import { ollamaKeys } from '../../hooks/useOllamaQueries';
 import { useSettingsStore } from '../settings';
-import { describeSkippedImages, useVisionModel } from './useVisionModel';
+import { describeSkippedImages, resolveVisionForRun, useVisionModel } from './useVisionModel';
 
 const BROWSER_HOST: HostInfo = { available: false, host: 'unknown', platform: 'unknown' };
 const initialSettings = useSettingsStore.getState();
@@ -52,9 +54,7 @@ function makeOllama(overrides: Partial<OllamaClient> = {}): OllamaClient {
 }
 
 function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const queryClient = createTestQueryClient();
   return function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
   };
@@ -218,5 +218,35 @@ describe('useVisionModel', () => {
     expect(describeSkippedImages('llama3.1:8b')).toBe(
       'Images were not read because no vision model is selected (llama3.1:8b is text-only). Select a vision model in Settings to include figures.',
     );
+  });
+
+  it('resolveVisionForRun reuses warm query cache and skips retrying errored /api/show probes', async () => {
+    const showModel = vi.fn(() => Promise.resolve(makeDetails(['completion', 'vision'])));
+    setServices({ ollama: makeOllama({ showModel }) });
+
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(
+      ollamaKeys.model('llama3.1:8b'),
+      makeDetails(['completion', 'vision']),
+    );
+
+    const warm = await resolveVisionForRun(queryClient);
+    expect(warm).toEqual({ model: 'llama3.1:8b', canSendImages: true, reason: null });
+    expect(showModel).not.toHaveBeenCalled();
+
+    const failClient = createTestQueryClient();
+    const rejectShow = vi.fn(() => Promise.reject(new OllamaError('timeout', 'Timed out')));
+    setServices({ ollama: makeOllama({ showModel: rejectShow }) });
+    await expect(
+      failClient.fetchQuery({
+        queryKey: ollamaKeys.model('llama3.1:8b'),
+        queryFn: () => rejectShow(),
+      }),
+    ).rejects.toThrow();
+    rejectShow.mockClear();
+
+    const afterError = await resolveVisionForRun(failClient);
+    expect(afterError).toEqual({ model: 'llama3.1:8b', canSendImages: false, reason: null });
+    expect(rejectShow).not.toHaveBeenCalled();
   });
 });

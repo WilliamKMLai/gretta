@@ -17,9 +17,9 @@
  * matched, they are small, and dropping them silently while still citing them
  * is precisely the bug that motivated this work.
  */
+import type { RetrievedChunk } from '../../../types/knowledgebase';
 import { estimateTokens, charsForTokens, trimMiddle } from '../../../utils/tokens';
 import { formatChunks } from './knowledgeBaseProvider';
-import type { ContextBlock } from './provider';
 
 /** Share of the prompt budget retrieved excerpts may collectively occupy. */
 export const MAX_EXCERPT_SHARE = 0.5;
@@ -33,11 +33,6 @@ export const MAX_EXCERPT_SHARE = 0.5;
  * counted, and Ollama trims the overflow off the front without saying so — the
  * exact silent-truncation failure this module exists to prevent, arriving
  * through a new door.
- *
- * Provisional in the same sense as ADR-029's ranking constants: chosen against
- * one model family, to be corrected against measurement. Erring high is the
- * safe direction — over-reserving drops an excerpt, under-reserving loses the
- * front of the prompt silently.
  */
 export const IMAGE_TOKEN_ESTIMATE = 1600;
 
@@ -56,8 +51,8 @@ export interface BudgetInput {
   instruction: string;
   /** Document context, when a context source is selected. */
   documentContext: string | null;
-  /** Provider output, best-scoring first within each block. */
-  blocks: readonly ContextBlock[];
+  /** Retrieved knowledge-base chunks, best-scoring first. */
+  chunks: readonly RetrievedChunk[];
   /** Calibrated characters-per-token ratio for the model in use. */
   charsPerToken: number;
   /** Images attached to this run; each is charged `IMAGE_TOKEN_ESTIMATE`. */
@@ -73,47 +68,29 @@ export interface BudgetResult {
   usagePct: number;
   /** Document context to actually send. */
   documentContext: string | null;
-  /** Blocks to actually send. */
-  blocks: ContextBlock[];
+  /** Chunks to actually send and cite. */
+  chunks: RetrievedChunk[];
+  /** Formatted excerpt text for surviving chunks, or `''` when none remain. */
+  excerptsText: string;
   /** What was sacrificed, in the order it was given up. */
   trimmed: TrimNote[];
   /** True when the request cannot fit even with everything trimmable removed. */
   overflow: boolean;
 }
 
-function blockTokens(block: ContextBlock, charsPerToken: number): number {
-  return estimateTokens(`${block.label}\n${block.text}`, charsPerToken);
-}
-
-/** Drops the weakest chunk from the weakest-scoring block, or null if none left. */
-function dropWeakestExcerpt(blocks: ContextBlock[]): TrimNote | null {
+/** Drops the weakest-scoring chunk, or returns null when none remain. */
+function dropWeakestChunk(chunks: RetrievedChunk[]): TrimNote | null {
+  if (chunks.length === 0) return null;
   let target = -1;
   let worst = Number.POSITIVE_INFINITY;
-  blocks.forEach((block, index) => {
-    const last = block.sources.at(-1);
-    const score = last?.score ?? 0;
-    if (block.sources.length > 0 && score <= worst) {
-      worst = score;
+  chunks.forEach((chunk, index) => {
+    if (chunk.score <= worst) {
+      worst = chunk.score;
       target = index;
     }
   });
   if (target === -1) return null;
-
-  const block = blocks[target];
-  if (block === undefined) return null;
-  const removed = block.sources.at(-1);
-  const remaining = block.sources.slice(0, -1);
-  if (remaining.length === 0) {
-    blocks.splice(target, 1);
-  } else {
-    // Re-render the block text from the excerpts that survive, so the text and
-    // the cited sources can never disagree.
-    blocks[target] = {
-      ...block,
-      sources: remaining,
-      text: formatChunks(remaining),
-    };
-  }
+  const [removed] = chunks.splice(target, 1);
   return {
     kind: 'excerpt-dropped',
     detail: removed === undefined ? 'one excerpt' : `${removed.source} (lowest match)`,
@@ -131,23 +108,25 @@ export function allocateBudget(input: BudgetInput): BudgetResult {
 
   // Images are charged with the instruction rather than being trimmable: an
   // image the user attached is the subject of the question, so dropping it to
-  // make room would answer a different one. If it does not fit, that is an
-  // overflow to report, exactly as an over-long instruction is.
+  // make room would answer a different one.
   const imageTokens = (input.imageCount ?? 0) * IMAGE_TOKEN_ESTIMATE;
   const instructionTokens = estimateTokens(input.instruction, charsPerToken) + imageTokens;
   const trimmed: TrimNote[] = [];
-  const blocks = input.blocks.map((block) => ({ ...block, sources: [...block.sources] }));
+  const chunks = [...input.chunks];
   let documentContext = input.documentContext;
+
+  let excerptsText = formatChunks(chunks);
+  let excerptTokens = excerptsText === '' ? 0 : estimateTokens(excerptsText, charsPerToken);
 
   // Excerpts get a share cap of their own, so retrieval can never crowd out
   // the document entirely before the document has even been considered.
   const excerptCap = Math.floor(limitTokens * MAX_EXCERPT_SHARE);
-  let excerptTokens = blocks.reduce((sum, block) => sum + blockTokens(block, charsPerToken), 0);
-  while (excerptTokens > excerptCap && blocks.length > 0) {
-    const note = dropWeakestExcerpt(blocks);
+  while (excerptTokens > excerptCap && chunks.length > 0) {
+    const note = dropWeakestChunk(chunks);
     if (note === null) break;
     trimmed.push(note);
-    excerptTokens = blocks.reduce((sum, block) => sum + blockTokens(block, charsPerToken), 0);
+    excerptsText = formatChunks(chunks);
+    excerptTokens = excerptsText === '' ? 0 : estimateTokens(excerptsText, charsPerToken);
   }
 
   const used = (): number =>
@@ -172,11 +151,12 @@ export function allocateBudget(input: BudgetInput): BudgetResult {
   }
 
   // 2. Give up excerpts, weakest first, only once the document is exhausted.
-  while (used() > limitTokens && blocks.length > 0) {
-    const note = dropWeakestExcerpt(blocks);
+  while (used() > limitTokens && chunks.length > 0) {
+    const note = dropWeakestChunk(chunks);
     if (note === null) break;
     trimmed.push(note);
-    excerptTokens = blocks.reduce((sum, block) => sum + blockTokens(block, charsPerToken), 0);
+    excerptsText = formatChunks(chunks);
+    excerptTokens = excerptsText === '' ? 0 : estimateTokens(excerptsText, charsPerToken);
   }
 
   const estimatedTokens = used();
@@ -185,7 +165,8 @@ export function allocateBudget(input: BudgetInput): BudgetResult {
     estimatedTokens,
     usagePct: Math.round((estimatedTokens / limitTokens) * 100),
     documentContext,
-    blocks,
+    chunks,
+    excerptsText,
     trimmed,
     // 3. Only the instruction is left and it still does not fit.
     overflow: estimatedTokens > limitTokens,

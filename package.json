@@ -19,14 +19,12 @@
     "setup": "node scripts/setup.mjs",
     "start": "node scripts/start.mjs",
     "dev": "vite",
-    "dev:mac": "node scripts/start.mjs",
     "dev:web": "vite --mode browser",
     "uninstall:addin": "node scripts/start.mjs --uninstall",
     "service:install": "node scripts/service.mjs install",
     "service:uninstall": "node scripts/service.mjs uninstall",
     "service:status": "node scripts/service.mjs status",
     "build": "vite build",
-    "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -34,7 +32,6 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:kb-sqlite": "node --test --experimental-test-isolation=none --experimental-strip-types scripts/kb/migrate.test.mts scripts/kb/store.sqlite.test.mts",
-    "e2e": "playwright test",
     "test:e2e": "playwright test",
     "validate:manifest": "office-addin-manifest validate manifest/manifest.xml",
     "proxy": "node scripts/ollama-https-proxy.mjs",
@@ -43,8 +40,7 @@
     "certs:install": "office-addin-dev-certs install --days 365",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build",
     "smoke:boot": "pnpm build && node scripts/boot-smoke.mjs",
-    "smoke:lit": "GRETTA_LIVE_SMOKE=1 vitest run --config vitest.smoke.config.ts",
-    "test:kb-native": "pnpm test:kb-sqlite"
+    "smoke:lit": "GRETTA_LIVE_SMOKE=1 vitest run --config vitest.smoke.config.ts"
   },
   "dependencies": {
     "@fluentui/react-components": "^9.60.0",

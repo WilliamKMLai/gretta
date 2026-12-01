@@ -9,9 +9,7 @@
  * from a test at all.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-
-/** Matches `http(s)://localhost`, `127.0.0.1`, or `[::1]`, with or without a port. */
-const LOOPBACK_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/u;
+export { applyCors, isAllowedOrigin, parseAllowedOrigins } from '../lib/cors.mjs';
 
 /** Client-attributable HTTP error (`400` malformed input, `413` oversized body). */
 export class HttpError extends Error {
@@ -22,55 +20,6 @@ export class HttpError extends Error {
     this.name = 'HttpError';
     this.status = status;
   }
-}
-
-/** Parses a comma-separated `GRETTA_KB_ORIGINS` env value into normalized origins. */
-export function parseAllowedOrigins(raw: string | undefined): Set<string> {
-  if (raw === undefined || raw.trim() === '') return new Set();
-  return new Set(
-    raw
-      .split(',')
-      .map((entry) => entry.trim().replace(/\/+$/u, ''))
-      .filter((entry) => entry !== ''),
-  );
-}
-
-/**
- * True when a request's `Origin` may talk to the companion.
- *
- * Missing `Origin` (CLI tools, Node probes) is allowed because browsers always
- * attach `Origin` on cross-origin requests; any browser `Origin` must be local
- * (`localhost`, `127.0.0.1`, `[::1]`) or explicitly listed in `extraOrigins`.
- */
-export function isAllowedOrigin(
-  origin: string | undefined,
-  extraOrigins?: ReadonlySet<string>,
-): boolean {
-  if (origin === undefined) return true;
-  return LOOPBACK_ORIGIN.test(origin) || (extraOrigins?.has(origin) ?? false);
-}
-
-/**
- * Applies loopback-scoped CORS headers and reports whether the caller's
- * `Origin` is permitted. Never emits `*`: a trusted local dev CA otherwise lets
- * arbitrary websites read `/collections`, index host folders, or trigger
- * `/pick-folder` via the user's browser.
- */
-export function applyCors(
-  req: IncomingMessage,
-  res: ServerResponse,
-  extraOrigins?: ReadonlySet<string>,
-): boolean {
-  const origin = req.headers.origin;
-  const allowed = isAllowedOrigin(origin, extraOrigins);
-  if (!allowed) return false;
-  if (origin !== undefined) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-  }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  return true;
 }
 
 export function sendJson(res: ServerResponse, status: number, body: unknown): void {

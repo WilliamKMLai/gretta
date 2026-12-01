@@ -26,7 +26,6 @@ import { resolve, sep } from 'node:path';
 import type { SqliteStore, StoredFigure } from './store.sqlite.mts';
 import type { Describer } from './describer.mts';
 import type { Embedder } from './embedder.mts';
-import { DescribeUnreachableError } from './describer.mts';
 import { renderRegion } from './render.mts';
 import type { Rect } from './figures.mts';
 
@@ -127,10 +126,9 @@ export async function describeFigure(
   let description: string;
   try {
     description = await context.describer.describe(imageBase64, figure.caption, context.signal);
-  } catch (error) {
+  } catch {
     // Unreachable Ollama and "this model has no vision" both land here. Both
     // are conditions the user fixes in Settings, not failures of this figure.
-    if (!(error instanceof DescribeUnreachableError)) return false;
     return false;
   }
   if (description === '') return false;

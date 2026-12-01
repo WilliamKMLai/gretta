@@ -260,17 +260,7 @@ export function KnowledgeBasePanel(): ReactElement {
                 which is not installed in Ollama yet.
               </MessageBarBody>
             </MessageBar>
-            <ModelPullControl
-              modelName={targetEmbeddingModel}
-              isPulling={pullEmbeddingModel.isPulling}
-              status={pullEmbeddingModel.status}
-              completed={pullEmbeddingModel.completed}
-              total={pullEmbeddingModel.total}
-              fraction={pullEmbeddingModel.fraction}
-              error={pullEmbeddingModel.error}
-              onStart={pullEmbeddingModel.startPull}
-              onCancel={pullEmbeddingModel.cancelPull}
-            />
+            <ModelPullControl modelName={targetEmbeddingModel} pull={pullEmbeddingModel} />
           </>
         ) : null}
         <Text size={200} className={styles.muted}>

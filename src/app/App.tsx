@@ -38,7 +38,8 @@ import {
   useStreamStore,
 } from '../features/ai';
 import { useHistoryStore } from '../features/history';
-import { useDocumentBinding } from '../features/knowledgebase';
+import { KnowledgeBasePanel, useDocumentBinding } from '../features/knowledgebase';
+import { LiteraturePanel } from '../features/literature';
 import { PromptPicker } from '../features/prompts';
 import { useTheme } from '../features/settings';
 import type { HostInfo } from '../services/office';
@@ -47,8 +48,6 @@ import { queryClient } from './queryClient';
 import { useUiStore } from './ui.store';
 import type { AppView } from './ui.store';
 import { ChatView } from './views/ChatView';
-import { KnowledgeBaseView } from './views/KnowledgeBaseView';
-import { LiteratureView } from './views/LiteratureView';
 import { HistoryView } from './views/HistoryView';
 import { SettingsView } from './views/SettingsView';
 
@@ -111,6 +110,11 @@ const useStyles = makeStyles({
     display: 'flex',
     flexDirection: 'column',
     padding: tokens.spacingHorizontalM,
+  },
+  kbView: {
+    height: '100%',
+    minHeight: 0,
+    overflowY: 'auto',
   },
 });
 
@@ -250,9 +254,11 @@ export function App({ hostInfo }: AppProps): ReactElement {
             ) : view === 'history' ? (
               <HistoryView />
             ) : view === 'literature' ? (
-              <LiteratureView />
+              <LiteraturePanel />
             ) : view === 'knowledge-base' ? (
-              <KnowledgeBaseView />
+              <div className={styles.kbView}>
+                <KnowledgeBasePanel />
+              </div>
             ) : (
               <SettingsView hostInfo={hostInfo} />
             )}

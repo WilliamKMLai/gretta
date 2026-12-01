@@ -75,17 +75,6 @@ describe('MockOfficeService', () => {
     expect((failure as OfficeError).kind).toBe('api-unsupported');
   });
 
-  it('records highlights and clear-highlight calls', async () => {
-    const mock = makeMock();
-    mock.selectText('closes');
-    await mock.highlightSelection('green');
-    await mock.highlightSelection('none');
-    expect(mock.getState().highlights).toEqual([
-      { color: 'green', anchor: 'closes' },
-      { color: null, anchor: 'closes' },
-    ]);
-  });
-
   it('compares requirement-set versions numerically, not lexically', () => {
     const mock = makeMock({ supportedSets: { WordApi: '1.10' } });
     expect(mock.isApiSupported('WordApi', '1.4')).toBe(true);

@@ -7,7 +7,7 @@ the embeddings are computed by your own Ollama. Nothing is uploaded anywhere.
 The feature is **off until you turn it on**, and if anything about it isn't running,
 GRETTA keeps generating exactly as it did before.
 
-Design rationale lives in **ADR-020** (`DECISIONS.md`).
+Design rationale lives in **ADR-020** and **ADR-036** (`DECISIONS.md`).
 
 ## Concepts
 
@@ -40,8 +40,9 @@ That single property covers both patterns you're likely to want:
    Ollama stores it as `nomic-embed-text:latest`, which is the name the Settings dropdown
    shows and the default GRETTA uses.
 
-2. **Start the companion.** On Mac, `pnpm dev:mac` already starts it alongside the dev
-   server and proxy. Otherwise, in its own terminal:
+2. **Start the companion.** Both `pnpm start` and the background watcher (`pnpm service:install`)
+   start it automatically alongside the task-pane server. To run it standalone in its own
+   terminal instead:
 
    ```bash
    pnpm kb          # https://localhost:11436
@@ -82,9 +83,10 @@ know, so a correct answer can only have come from retrieval.
    gets it right, the excerpt came from the file.
 
 2. **Pull an embedding model and turn the feature on** — Setup steps 1–3 above
-   (`ollama pull nomic-embed-text`, `pnpm kb` or `pnpm dev:mac`, then the
-   **Knowledge base** switch in Settings). Confirm the **Embedding model** dropdown
-   that appears underneath shows the model you pulled, with no "not installed" hint.
+   (`ollama pull nomic-embed-text` or the one-click download button in Settings, `pnpm start`
+   / `pnpm service:install` / `pnpm kb`, then the **Knowledge base** switch in Settings).
+   Confirm the **Embedding model** dropdown that appears underneath shows the model you
+   pulled, with no "not installed" hint.
 
 3. **Set the KB path.** In the 📚 _Knowledge base_ tab, add a collection pointing at
    the test folder's absolute path (Setup step 4).
@@ -138,6 +140,25 @@ Re-indexing is **incremental**: a file is only re-read and re-embedded when its 
 actually change, edits are picked up automatically (a folder watcher, debounced so a burst
 of saves is one pass), and deleted files drop out. Your index survives restarts.
 
+## Indexing PDF figures
+
+When creating or editing a collection, you can turn on **Index figures** (ADR-036) so GRETTA
+can search and inspect figures inside indexed PDFs:
+
+- **Zero upfront vision cost at index time.** Indexing detects figures from their captions and
+  page bounding boxes alone — no pixels are rendered and no vision model is called during
+  folder scans, so indexing stays fast.
+- **Rendered on demand, vector graphics included.** The first time a generation retrieves a
+  figure excerpt, the companion renders that PDF region via `@napi-rs/canvas` (supporting both
+  embedded bitmaps and vector plots/diagrams), caches the image in SQLite, and attaches it to
+  the prompt when a vision-capable model is active (configured under **Settings → Connection →
+  Vision model**, with capabilities checked via Ollama's `/api/show`).
+- **Described in the background for better future search.** After serving the rendered image,
+  the companion asks your vision model to describe the figure in the background and re-embeds
+  the caption + description together. Collection cards show `N figures (M described)` as
+  descriptions accumulate through normal use, and unchanged files keep their cached images and
+  descriptions across re-indexes.
+
 ## Capacity
 
 Each collection shows how full it is against a **30 000-chunk** fast-search limit (roughly
@@ -148,10 +169,11 @@ approach it, split the corpus into more specific collections, which also improve
 ## Editing a collection
 
 The pencil icon on a collection lets you change its **name**, its **folders** (one absolute
-path per line — a collection can span several), and its **embedding model**. **Choose
-folder…** appends a folder to the list rather than replacing it, since a collection
-spanning two folders is ordinary; the list stays editable either way. Saving re-indexes
-incrementally, so only what actually changed is re-read.
+path per line — a collection can span several), its **embedding model**, and **Index
+figures**. **Choose folder…** appends a folder to the list rather than replacing it, since a
+collection spanning two folders is ordinary; the list stays editable either way. Saving
+re-indexes incrementally, so only what actually changed is re-read (changing the embedding
+model or toggling **Index figures** rebuilds that collection's excerpts cleanly).
 
 Renaming is safe: the collection keeps its internal id, so documents already bound to it
 stay bound.
@@ -193,8 +215,9 @@ scratch.
 
 ## Troubleshooting
 
-**"Companion not running"** — start `pnpm kb`. Generation still works without it; you just
-won't get excerpts.
+**"Companion not running"** — run `pnpm start` (or `pnpm kb`, or install the background
+watcher with `pnpm service:install`). Generation still works without it; you just won't get
+excerpts.
 
 **Indexing says "Paused — Ollama unreachable"** — the companion is fine but Ollama isn't
 answering. Start it (`ollama serve`); indexing resumes and keeps whatever was already done.

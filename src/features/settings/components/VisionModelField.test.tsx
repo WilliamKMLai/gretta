@@ -1,12 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement } from 'react';
+import { renderWithProviders } from '../../../../tests/renderWithProviders';
 import { resetServices, setServices } from '../../../app/services';
 import type { OllamaClient, OllamaModel, OllamaModelDetails } from '../../../services/ollama';
 import { useSettingsStore } from '../settings.store';
-import { useSettingsForm } from '../useSettingsForm';
 import { VisionModelField } from './VisionModelField';
 
 const initialSettings = useSettingsStore.getState();
@@ -54,20 +51,8 @@ function stubOllama(overrides: Partial<OllamaClient> = {}): OllamaClient {
   };
 }
 
-function FieldHarness(): ReactElement {
-  const { form, setAndCommit } = useSettingsForm();
-  return <VisionModelField form={form} setAndCommit={setAndCommit} />;
-}
-
 function renderField(): void {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <FluentProvider theme={webLightTheme}>
-      <QueryClientProvider client={queryClient}>
-        <FieldHarness />
-      </QueryClientProvider>
-    </FluentProvider>,
-  );
+  renderWithProviders(<VisionModelField />);
 }
 
 beforeEach(() => {

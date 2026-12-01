@@ -1,23 +1,27 @@
 /**
  * Which model reads images, and whether it actually can (DECISIONS.md ADR-034).
  *
- * One resolver, consumed by both ChatView (to decide what to tell the user when
- * they attach something) and useGeneration (to decide where to send the run).
- * Two callers answering this question separately is how they end up disagreeing:
- * a pane that says the image will be sent and a request that quietly drops it.
+ * One resolver, consumed by both `AttachmentStrip` (to decide what to tell the
+ * user when they attach something) and `useGeneration` (to decide where to send
+ * the run at click time). Two callers answering this question separately is how
+ * they end up disagreeing: a pane that says the image will be sent and a
+ * request that quietly drops it.
  *
- * User choice is strictly honored: `useVisionModel` inspects ONLY
- * `visionModel ?? defaultModel` and never silently switches to another
- * installed model. When `visionModel === null`, image capability is checked on
- * `defaultModel` alone; if that model is text-only, runs fall back gracefully
- * to text-only on the user's chosen model with an explicit notice.
+ * User choice is strictly honored: `useVisionModel` and `resolveVisionForRun`
+ * inspect ONLY `visionModel ?? defaultModel` and never silently switch to
+ * another installed model. When `visionModel === null`, image capability is
+ * checked on `defaultModel` alone; if that model is text-only, runs fall back
+ * gracefully to text-only on the user's chosen model with an explicit notice.
  *
  * `canSendImages` is strictly `false` until `/api/show` positively confirms the
  * `'vision'` capability: sending `images` unverified while `/api/show` is still
  * in flight or timed out crashes Ollama with HTTP 400/500 on text-only models.
  */
+import type { QueryClient } from '@tanstack/react-query';
+import { getServices } from '../../app/services';
+import { ollamaKeys, useModelDetails } from '../../hooks/useOllamaQueries';
+import type { OllamaModelDetails } from '../../services/ollama';
 import { useSettingsStore } from '../settings';
-import { useModelDetails } from '../../hooks/useOllamaQueries';
 
 /** Capability flag Ollama reports for models that accept images. */
 export const VISION_CAPABILITY = 'vision';
@@ -44,6 +48,12 @@ export interface VisionModelState {
   reason: string | null;
 }
 
+export interface ResolvedVision {
+  model: string | null;
+  canSendImages: boolean;
+  reason: string | null;
+}
+
 /**
  * Calm, explicit notice rendered on text-only runs where staged or retrieved
  * figures were omitted because no vision-capable model is selected.
@@ -67,9 +77,74 @@ export function describeVisionProblem(state: {
   // Attributed to Ollama on purpose. A model family being multimodal says
   // nothing about whether the local build is — a converted build commonly
   // arrives without the vision tower, and Ollama refuses the image itself.
-  // "GRETTA thinks your model can't see" invites an argument; "Ollama reports"
-  // points at the thing that would actually reject the request.
   return `Ollama reports that ${state.model} can't read images. Pick a vision model in Settings to send this.`;
+}
+
+async function fetchModelDetailsForRun(
+  queryClient: QueryClient | null,
+  name: string,
+): Promise<OllamaModelDetails | null> {
+  if (queryClient !== null) {
+    const key = ollamaKeys.model(name);
+    const cached = queryClient.getQueryData<OllamaModelDetails>(key);
+    if (cached !== undefined) return cached;
+
+    const queryState = queryClient.getQueryState(key);
+    if (queryState?.status === 'error' || (queryState?.fetchFailureCount ?? 0) > 0) {
+      return null;
+    }
+    try {
+      return await queryClient.fetchQuery({
+        queryKey: key,
+        queryFn: ({ signal }) => getServices().ollama.showModel(name, signal),
+        staleTime: Infinity,
+        retry: false,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  const ollama = getServices().ollama;
+  if (typeof ollama.showModel !== 'function') return null;
+  try {
+    return await ollama.showModel(name);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves vision capability at generation time so fast clicks never race an
+ * in-flight `/api/show` probe and never send unverified `images` to a
+ * text-only model. Reads directly from TanStack Query's `/api/show` cache when
+ * already warm and suppresses duplicate retries when a prior probe errored.
+ */
+export async function resolveVisionForRun(
+  queryClient: QueryClient | null,
+  fallbackModel?: string | null,
+): Promise<ResolvedVision> {
+  const { defaultModel, visionModel: configuredVision } = useSettingsStore.getState();
+  const primary = configuredVision ?? defaultModel ?? fallbackModel ?? null;
+  if (primary === null) {
+    return { model: null, canSendImages: false, reason: 'Pick a model first.' };
+  }
+
+  const primaryInfo = await fetchModelDetailsForRun(queryClient, primary);
+  if (primaryInfo?.capabilities.includes(VISION_CAPABILITY) === true) {
+    return { model: primary, canSendImages: true, reason: null };
+  }
+
+  return {
+    model: primary,
+    canSendImages: false,
+    reason: describeVisionProblem({
+      model: primary,
+      supportsVision: false,
+      isResolving: false,
+      failed: primaryInfo === null,
+    }),
+  };
 }
 
 export function useVisionModel(): VisionModelState {

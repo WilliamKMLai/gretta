@@ -52,12 +52,19 @@ void describe('SqliteStore', () => {
       embeddingModel: 'm1',
       indexFigures: false,
     });
-    store.replaceFile('a', 'doc.md', 'h1', [chunk('doc.md', 'hello', [0.5, -0.25, 1])]);
-    const rows = store.allChunks(['a']);
+    store.replaceFile('a', 'doc.md', 'h1', [chunk('doc.md', 'hello', [0.6, -0.8, 0])]);
+    const { matrix, rowIds, dims } = store.chunkVectors(['a']);
+    assert.equal(dims, 3);
+    assert.equal(rowIds.length, 1);
+    const [x = NaN, y = NaN, z = NaN] = Array.from(matrix);
+    assert.ok(Math.abs(x - 0.6) < 1e-5);
+    assert.ok(Math.abs(y - -0.8) < 1e-5);
+    assert.equal(z, 0);
+    const rows = store.chunksByRowIds(rowIds);
     assert.equal(rows.length, 1);
     const first = rows[0];
     assert.ok(first !== undefined);
-    assert.deepEqual(first.embedding, [0.5, -0.25, 1]);
+    assert.equal(first.text, 'hello');
     assert.equal(first.collectionId, 'a');
   });
 
@@ -92,7 +99,7 @@ void describe('SqliteStore', () => {
     ]);
     assert.deepEqual(store.counts('a'), { fileCount: 1, chunkCount: 2 });
     assert.deepEqual(
-      store.allChunks(['a']).map((row) => row.text),
+      store.chunksByRowIds(store.chunkVectors(['a']).rowIds).map((row) => row.text),
       ['v2a', 'v2b'],
     );
     assert.equal(store.fileHash('a', 'doc.md'), 'h2');
@@ -186,11 +193,11 @@ void describe('SqliteStore', () => {
     store.replaceFile('a', 'a.md', 'h', [chunk('a.md', 'in a', [1, 0])]);
     store.replaceFile('b', 'b.md', 'h', [chunk('b.md', 'in b', [0, 1])]);
     assert.deepEqual(
-      store.allChunks(['a']).map((r) => r.text),
+      store.chunksByRowIds(store.chunkVectors(['a']).rowIds).map((r) => r.text),
       ['in a'],
     );
-    assert.equal(store.allChunks(['a', 'b']).length, 2);
-    assert.deepEqual(store.allChunks([]), []);
+    assert.equal(store.chunkVectors(['a', 'b']).rowIds.length, 2);
+    assert.deepEqual(store.chunkVectors([]).rowIds, []);
     store.deleteCollection('a');
     assert.equal(store.getCollection('a'), null);
     assert.deepEqual(store.counts('b'), { fileCount: 1, chunkCount: 1 });
@@ -213,7 +220,7 @@ void describe('SqliteStore', () => {
     const second = new SqliteStore(file);
     assert.equal(second.getCollection('a')?.lastIndexedAt, '2026-01-01T00:00:00.000Z');
     assert.deepEqual(
-      second.allChunks(['a']).map((row) => row.text),
+      second.chunksByRowIds(second.chunkVectors(['a']).rowIds).map((row) => row.text),
       ['kept'],
     );
     second.close();
@@ -372,10 +379,13 @@ void describe('SqliteStore', () => {
       },
     ]);
     store.updateChunkForFigure('fig-1', 'Figure 1.\n\nDescribed plot.', [0.6, 0.8]);
-    const chunks = store.allChunks(['a']);
+    const { matrix, rowIds } = store.chunkVectors(['a']);
+    const chunks = store.chunksByRowIds(rowIds);
     assert.deepEqual(
       chunks.map((c) => c.text),
       ['prose', 'Figure 1.\n\nDescribed plot.'],
     );
+    assert.ok(Math.abs((matrix[2] ?? NaN) - 0.6) < 1e-5);
+    assert.ok(Math.abs((matrix[3] ?? NaN) - 0.8) < 1e-5);
   });
 });

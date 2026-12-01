@@ -71,8 +71,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   litCitationImpactWeight: 0.6,
 };
 
-/** Persistence-boundary validation; UI-level range validation is Phase 9. */
-export const appSettingsSchema = z.object({
+/** Persistence-boundary validation. */
+const appSettingsSchema = z.object({
   ollamaUrl: z.string(),
   defaultModel: z.string().nullable(),
   streaming: z.boolean(),
@@ -111,33 +111,29 @@ export interface SettingsState extends AppSettings {
   resetSettings: () => void;
 }
 
-const pickSettings = (state: SettingsState): AppSettings => ({
-  ollamaUrl: state.ollamaUrl,
-  defaultModel: state.defaultModel,
-  streaming: state.streaming,
-  theme: state.theme,
-  autoCopy: state.autoCopy,
-  autoInsert: state.autoInsert,
-  temperature: state.temperature,
-  topP: state.topP,
-  topK: state.topK,
-  seed: state.seed,
-  contextLength: state.contextLength,
-  responseReservePct: state.responseReservePct,
-  kbEnabled: state.kbEnabled,
-  kbUrl: state.kbUrl,
-  defaultEmbeddingModel: state.defaultEmbeddingModel,
-  visionModel: state.visionModel,
-  litEnabled: state.litEnabled,
-  litSources: state.litSources,
-  litVerification: state.litVerification,
-  litDraftModel: state.litDraftModel,
-  litContactEmail: state.litContactEmail,
-  litOpenAlexKey: state.litOpenAlexKey,
-  litResultsPerSource: state.litResultsPerSource,
-  litMinVenueCitedness: state.litMinVenueCitedness,
-  litCitationImpactWeight: state.litCitationImpactWeight,
-});
+const SETTINGS_KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof AppSettings)[];
+
+const pickSettings = (state: SettingsState): AppSettings =>
+  Object.fromEntries(SETTINGS_KEYS.map((key) => [key, state[key]])) as unknown as AppSettings;
+
+/**
+ * Monotonic counter bumped on `resetSettings()` so buffered text inputs discard
+ * uncommitted invalid/half-typed text even when the underlying store value was
+ * already at its default.
+ */
+let resetEpoch = 0;
+const resetListeners = new Set<() => void>();
+
+export function subscribeSettingsReset(listener: () => void): () => void {
+  resetListeners.add(listener);
+  return () => {
+    resetListeners.delete(listener);
+  };
+}
+
+export function getSettingsResetEpoch(): number {
+  return resetEpoch;
+}
 
 export const useSettingsStore = create<SettingsState>()(
   persist(
@@ -147,7 +143,9 @@ export const useSettingsStore = create<SettingsState>()(
         set(patch);
       },
       resetSettings: () => {
+        resetEpoch += 1;
         set(DEFAULT_SETTINGS);
+        for (const listener of resetListeners) listener();
       },
     }),
     {

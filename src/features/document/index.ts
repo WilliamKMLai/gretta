@@ -1,7 +1,4 @@
 /** Public API of the document feature. */
-export { useDocumentActions, type DocumentActions } from './useDocumentActions';
-export {
-  ContextSourcePicker,
-  type ContextSourcePickerProps,
-} from './components/ContextSourcePicker';
-export { ResultActionsBar, type ResultActionsBarProps } from './components/ResultActionsBar';
+export { useDocumentActions } from './useDocumentActions';
+export { ContextSourcePicker } from './components/ContextSourcePicker';
+export { ResultActionsBar } from './components/ResultActionsBar';

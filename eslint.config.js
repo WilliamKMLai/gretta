@@ -5,6 +5,38 @@ import boundaries from 'eslint-plugin-boundaries';
 import prettier from 'eslint-config-prettier';
 import globals from 'globals';
 
+const baseElementTypeRules = [
+  { from: 'main', allow: ['app', 'services-root', 'services', 'styles', 'types'] },
+  {
+    from: 'app',
+    allow: [
+      'app',
+      'services-root',
+      'features',
+      'components',
+      'hooks',
+      'services',
+      'types',
+      'utils',
+      'styles',
+    ],
+  },
+  {
+    from: 'features',
+    allow: ['features', 'services-root', 'components', 'hooks', 'services', 'types', 'utils'],
+  },
+  { from: 'components', allow: ['components', 'types', 'utils', 'styles'] },
+  { from: 'hooks', allow: ['hooks', 'services-root', 'services', 'types', 'utils'] },
+  // Same-service imports are "internal" to one element instance and always
+  // allowed; listing nothing service-shaped here is what bans cross-service
+  // imports (office ↛ ollama), per ARCHITECTURE §5.2 note 2.
+  { from: 'services', allow: ['types', 'utils'] },
+  { from: 'services-root', allow: ['features', 'services', 'types', 'utils'] },
+  { from: 'utils', allow: ['types', 'utils'] },
+  { from: 'types', allow: ['types'] },
+  { from: 'commands', allow: ['types'] },
+];
+
 /**
  * GRETTA lint policy (ARCHITECTURE.md §5.1–§5.2).
  *
@@ -33,20 +65,20 @@ export default tseslint.config(
     },
   },
 
-  // React hooks correctness for all app code.
+  // React hooks correctness for all app and test-harness code.
   {
-    files: ['src/**/*.{ts,tsx}'],
+    files: ['src/**/*.{ts,tsx}', 'tests/**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks },
     rules: reactHooks.configs.recommended.rules,
   },
 
   // Layer dependency graph.
   {
-    files: ['src/**/*.{ts,tsx}'],
+    files: ['src/**/*.{ts,tsx}', 'tests/**/*.{ts,tsx}'],
     plugins: { boundaries },
     settings: {
       'import/resolver': { typescript: { alwaysTryTypes: true } },
-      'boundaries/include': ['src/**/*'],
+      'boundaries/include': ['src/**/*', 'tests/**/*'],
       // Folder-mode elements: the pattern names the element's root folder, and
       // every file inside belongs to that one element, so same-service /
       // same-layer imports are "internal" and always allowed.
@@ -65,6 +97,7 @@ export default tseslint.config(
         { type: 'types', pattern: 'src/types' },
         { type: 'utils', pattern: 'src/utils' },
         { type: 'styles', pattern: 'src/styles' },
+        { type: 'test-utils', pattern: 'tests' },
       ],
     },
     rules: {
@@ -76,45 +109,7 @@ export default tseslint.config(
           default: 'disallow',
           message:
             '${file.type} may not import ${dependency.type} (layer rules: ARCHITECTURE.md §5.2)',
-          rules: [
-            { from: 'main', allow: ['app', 'services-root', 'services', 'styles', 'types'] },
-            {
-              from: 'app',
-              allow: [
-                'app',
-                'services-root',
-                'features',
-                'components',
-                'hooks',
-                'services',
-                'types',
-                'utils',
-                'styles',
-              ],
-            },
-            {
-              from: 'features',
-              allow: [
-                'features',
-                'services-root',
-                'components',
-                'hooks',
-                'services',
-                'types',
-                'utils',
-              ],
-            },
-            { from: 'components', allow: ['components', 'types', 'utils', 'styles'] },
-            { from: 'hooks', allow: ['hooks', 'services-root', 'services', 'types', 'utils'] },
-            // Same-service imports are "internal" to one element instance and always
-            // allowed; listing nothing service-shaped here is what bans cross-service
-            // imports (office ↛ ollama), per ARCHITECTURE §5.2 note 2.
-            { from: 'services', allow: ['types', 'utils'] },
-            { from: 'services-root', allow: ['features', 'services', 'types', 'utils'] },
-            { from: 'utils', allow: ['types', 'utils'] },
-            { from: 'types', allow: ['types'] },
-            { from: 'commands', allow: ['types'] },
-          ],
+          rules: baseElementTypeRules,
         },
       ],
       'boundaries/entry-point': [
@@ -136,8 +131,46 @@ export default tseslint.config(
                 'types',
                 'utils',
                 'styles',
+                'test-utils',
               ],
               allow: '*',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
+  // Test-only override: unit tests and test utilities may import from tests/**,
+  // while production src/** remains strictly barred from importing test-utils.
+  {
+    files: ['src/**/*.test.{ts,tsx}', 'tests/**/*.{ts,tsx}'],
+    rules: {
+      'boundaries/element-types': [
+        'error',
+        {
+          default: 'disallow',
+          message:
+            '${file.type} may not import ${dependency.type} (layer rules: ARCHITECTURE.md §5.2)',
+          rules: [
+            ...baseElementTypeRules,
+            {
+              from: [
+                'app',
+                'features',
+                'components',
+                'hooks',
+                'services',
+                'utils',
+                'types',
+                'commands',
+                'test-utils',
+              ],
+              allow: ['test-utils'],
+            },
+            {
+              from: 'test-utils',
+              allow: ['components', 'types', 'utils'],
             },
           ],
         },

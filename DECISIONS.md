@@ -595,6 +595,8 @@ consistency is not the goal for that prompt).
 
 **Status:** Accepted (Phase 10, 2026-07-22)
 
+> **Current state:** `pnpm start` (`scripts/start.mjs`, plus the optional `pnpm service:install` background Word watcher) replaced the Mac-only `dev:mac` loader across macOS and Windows, supervising Vite/`dist/`, the Mac HTTPS→Ollama proxy, and the KB companion together. GitHub Actions CI runs the **full** quality gate (`typecheck`, `lint`, `format:check`, `test`, `test:kb-sqlite`, `smoke:boot`, and `validate:manifest`) rather than the initial lighter subset.
+
 **Context.** Two Phase 10 needs beyond the planned hardening scope. (1) Developing on
 Word for Mac meant orchestrating three things by hand: `pnpm dev` (Vite on :3000),
 `pnpm proxy` in a second terminal (the HTTPS→Ollama bridge WKWebView requires, ADR-008),
@@ -665,6 +667,8 @@ outages never block PRs).
 **Status:** Accepted (Phase 11, 2026-07-22). Revised after review — open questions resolved,
 and a multi-collection model + per-document binding folded in (see _Collections & document
 binding_).
+
+> **Current state:** The loopback companion (`scripts/kb/`) indexes PDF, DOCX, Markdown/text, BibTeX, HTML, and LaTeX (with collection-wide `.tex` macro expansion via `tex_macro_state` and preserved math/citations), plus optional PDF figure indexing (ADR-036). Retrieval embeds the query once per distinct embedding model (`CollectionRegistry.query`), scans a cached, L2-normalized `Float32Array` matrix via `topKPacked` (surfacing a non-truncating warning past the 30 000-chunk soft ceiling), and feeds `useGeneration` directly via `allocateBudget` (ADR-025) with collection bindings stored inside the `.docx`.
 
 **Context.** RAG is a post-v1 seam in ARCHITECTURE.md §16 ("context assembly is isolated in
 useGeneration's build-request step; add a ContextProvider[] pipeline there") and the §16
@@ -1478,6 +1482,8 @@ still needs confirming in Word at several pane sizes.
 
 **Status:** Accepted (Phase 15, 2026-07-25)
 
+> **Current state:** Literature search is off by default with per-source opt-in toggles, never runs in the generation path (no literature `ContextProvider`), and transmits only single-line `ApprovedQuery` strings (≤ 256 chars) plus result DOIs/PMIDs under adaptive server-advertised rate limits. Clicking **Search** always fetches fresh results and writes to the 20-entry / 24h `gretta/literature-cache`; clicking an entry in **Recent searches** reuses cached records immediately (skipping re-ranking when `passageHash` matches). One-click model downloads (`POST /api/pull` to local Ollama) are likewise strictly user-initiated with point-of-action disclosure. (Direct companion PDF ingestion remains unbuilt — see `ROADMAP.md`.)
+
 **Context.** GRETTA's headline promise is that nothing leaves the machine. It is stated in the
 README's opening paragraph, restated as "Local by default" in the features list, and encoded in
 ARCHITECTURE.md §13.5 ("the only network peers are the user-configured Ollama URL and (when
@@ -1819,6 +1825,8 @@ HTTP stream cleanly when the user clicks Cancel or unmounts the view.
 ## ADR-029 — Rank relevance locally, show credibility, never score a paper
 
 **Status:** Accepted (Phase 15, 2026-07-25)
+
+> **Current state:** Candidates are deduped by DOI and normalized title, abstracts are stripped to plain text (never parsed as HTML/DOM), and ranking combines local passage cosine similarity (with lexical fallback) with `applyRankAdjustments`: a log-scaled `citedByCount` boost (`SATURATION = 200`, `0` citations = `0` boost, scaled by `litCitationImpactWeight`, default `0.6`) minus fixed non-article type penalties (`is_paratext: 1.0`, `dataset: 0.5`, `erratum: 0.5`, `editorial: 0.2`; `citedByPercentileYear` is no longer used in ranking). Credibility signals render as separate badges with search-wide unchecked checks summarized once per list, and Crossref update notices track reinstatements alongside retractions and corrections.
 
 **Context.** ADR-028 deferred ranking deliberately, to keep that document about one thing. This is
 that decision. The stated goal is to favour high-impact venues — Science, Nature, Cell Press — and
@@ -2299,6 +2307,8 @@ its ordering is decided.
 ## ADR-031 — Sources have roles: OpenAlex searches, Crossref verifies
 
 **Status:** Accepted (Phase 15, 2026-07-28)
+
+> **Current state:** The closed set of four user-selectable search sources is **PubMed** (primary, free, progressive `AND` → `OR` relaxation), **bioRxiv** and **medRxiv** (queried via Crossref `posted-content` under DOI prefixes `10.1101` and `10.64898`), and **OpenAlex** (optional, requires a free API key, provides venue standing and citation metrics). **Crossref** also serves as the separate `litVerification` source for typed retraction/correction/reinstatement notices, while **arXiv** was removed from the UI and client set because `export.arxiv.org` and DataCite omit browser CORS headers (monitored by `pnpm smoke:lit`).
 
 **Context.** ADR-028 treated the scholarly sources as interchangeable — five toggles, each a place
 results come from. Live use showed they are not. A passage naming specific tools (AlphaFold3,

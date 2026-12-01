@@ -14,7 +14,6 @@
 import { OfficeError, toAppError } from '../../types/errors';
 import { stripWordControlChars } from '../../utils/wordText';
 import type {
-  HighlightColor,
   HostInfo,
   OfficeService,
   DocumentImage,
@@ -24,20 +23,6 @@ import type {
 } from './office.types';
 import { WORD_API_COMMENTS, WORD_API_TRACKED_CHANGES } from './requirements';
 import { imagesFromOoxml } from './ooxml';
-
-/** Word's classic highlighter palette for our semantic colors. */
-const HIGHLIGHT_HEX: Record<Exclude<HighlightColor, 'none'>, string> = {
-  yellow: '#FFFF00',
-  green: '#00FF00',
-  pink: '#FF00FF',
-};
-
-/**
- * office.js clears a highlight when `font.highlightColor` is set to null
- * (documented behavior), but the typings declare the property as `string` —
- * hence this single, contained assertion.
- */
-const CLEAR_HIGHLIGHT = null as unknown as string;
 
 function isOfficeExtensionErrorLike(value: unknown): value is { code: string; message: string } {
   return (
@@ -382,14 +367,6 @@ export class WordOfficeService implements OfficeService {
     }
     await this.run('add a comment', async (context) => {
       context.document.getSelection().insertComment(text);
-      await context.sync();
-    });
-  }
-
-  async highlightSelection(color: HighlightColor = 'yellow'): Promise<void> {
-    await this.run('highlight the selection', async (context) => {
-      const font = context.document.getSelection().font;
-      font.highlightColor = color === 'none' ? CLEAR_HIGHLIGHT : HIGHLIGHT_HEX[color];
       await context.sync();
     });
   }

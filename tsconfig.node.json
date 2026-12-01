@@ -9,9 +9,9 @@
     "vite.config.ts",
     "vitest.config.ts",
     "vitest.smoke.config.ts",
-    "vitest.kb-native.config.ts",
     "playwright.config.ts",
     "e2e",
-    "scripts/kb"
+    "scripts/kb",
+    "scripts/lib"
   ]
 }

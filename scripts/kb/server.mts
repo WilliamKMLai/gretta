@@ -31,13 +31,14 @@
  *
  * Usage: `pnpm kb` (https://localhost:11436) — see docs/KNOWLEDGE-BASE.md.
  */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import type { QueryDefaults } from '../../src/types/knowledgebase';
+import { defaultCertDir, loadTlsOptions, type TlsOptions } from '../lib/tls.mjs';
 import { parseAllowedOrigins } from './http.mts';
 import { isPickFolderSupported, pickFolder } from './pick-folder.mts';
 import { CollectionRegistry } from './registry.mts';
@@ -51,12 +52,11 @@ function env(name: string, fallback: string): string {
 }
 
 const VERSION = '1.0.0';
-const CERT_VALIDITY_DAYS = 365;
 const HOST = env('GRETTA_KB_HOST', '127.0.0.1');
 const PORT = Number(env('GRETTA_KB_PORT', '11436'));
 const DATA_DIR = env('GRETTA_KB_DIR', join(homedir(), '.gretta'));
 const OLLAMA_URL = env('GRETTA_OLLAMA_URL', 'http://127.0.0.1:11434');
-const CERT_DIR = env('GRETTA_KB_CERT_DIR', join(homedir(), '.office-addin-dev-certs'));
+const CERT_DIR = env('GRETTA_KB_CERT_DIR', defaultCertDir());
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.GRETTA_KB_ORIGINS);
 const INSECURE = process.env.GRETTA_KB_INSECURE === '1';
 /** Logs each retrieval so "did the pane actually ask for chunks?" is answerable. */
@@ -82,26 +82,15 @@ function provisionDataDir(): string {
 }
 
 /** TLS options, self-provisioning like the proxy so start order is irrelevant. */
-async function loadTlsOptions(): Promise<{ cert: Buffer | string; key: Buffer | string }> {
+async function resolveKbTlsOptions(): Promise<TlsOptions> {
   try {
-    // The package is CJS: depending on interop it may arrive bare or under
-    // `.default`, so narrow from unknown rather than asserting either shape.
-    const imported: unknown = await import('office-addin-dev-certs');
-    const wrapper = imported as { default?: unknown };
-    const devCerts = (wrapper.default ?? imported) as {
-      getHttpsServerOptions: (
-        daysUntilCertificateExpires?: number,
-      ) => Promise<{ cert: Buffer | string; key: Buffer | string }>;
-    };
-    const { cert, key } = await devCerts.getHttpsServerOptions(CERT_VALIDITY_DAYS);
-    return { cert, key };
+    return await loadTlsOptions({
+      certDir: CERT_DIR,
+      onDiskFallback: () => {
+        console.warn('[gretta-kb] office-addin-dev-certs unavailable; using cert files on disk.');
+      },
+    });
   } catch (error) {
-    const certPath = join(CERT_DIR, 'localhost.crt');
-    const keyPath = join(CERT_DIR, 'localhost.key');
-    if (existsSync(certPath) && existsSync(keyPath)) {
-      console.warn('[gretta-kb] office-addin-dev-certs unavailable; using cert files on disk.');
-      return { cert: readFileSync(certPath), key: readFileSync(keyPath) };
-    }
     console.error('[gretta-kb] Could not obtain the localhost dev certificate.');
     console.error(`[gretta-kb] ${error instanceof Error ? error.message : String(error)}`);
     console.error('[gretta-kb] Fix: run "pnpm certs:install", or set GRETTA_KB_INSECURE=1.');
@@ -126,7 +115,7 @@ const handler = createKbHandler({
 
 const server = INSECURE
   ? createHttpServer(handler)
-  : createHttpsServer(await loadTlsOptions(), handler);
+  : createHttpsServer(await resolveKbTlsOptions(), handler);
 
 server.on('error', (error: NodeJS.ErrnoException) => {
   if (error.code === 'EADDRINUSE') {

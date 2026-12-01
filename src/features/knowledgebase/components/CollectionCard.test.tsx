@@ -2,10 +2,9 @@
  * CollectionCard tests focused on the over-capacity warning (ADR-020): the
  * ceiling is advisory, so the card must say so rather than silently degrade.
  */
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen } from '@testing-library/react';
-import type { ReactElement, ReactNode } from 'react';
+import { screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { renderWithProviders } from '../../../../tests/renderWithProviders';
 import type { CollectionStatus } from '../../../types/knowledgebase';
 import { CollectionCard } from './CollectionCard';
 
@@ -28,24 +27,18 @@ const baseCollection: CollectionStatus = {
   describedFigureCount: 0,
 };
 
-function wrap(children: ReactNode): ReactElement {
-  return <FluentProvider theme={webLightTheme}>{children}</FluentProvider>;
-}
-
 function renderCard(collection: CollectionStatus): void {
-  render(
-    wrap(
-      <CollectionCard
-        collection={collection}
-        bound={false}
-        bindingLoaded
-        models={['nomic-embed-text']}
-        onToggleBound={vi.fn()}
-        onReindex={vi.fn()}
-        onDelete={vi.fn()}
-        onSave={vi.fn(() => Promise.resolve(true))}
-      />,
-    ),
+  renderWithProviders(
+    <CollectionCard
+      collection={collection}
+      bound={false}
+      bindingLoaded
+      models={['nomic-embed-text']}
+      onToggleBound={vi.fn()}
+      onReindex={vi.fn()}
+      onDelete={vi.fn()}
+      onSave={vi.fn(() => Promise.resolve(true))}
+    />,
   );
 }
 

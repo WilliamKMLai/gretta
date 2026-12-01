@@ -11,11 +11,9 @@
  * So these assert what the user can see while waiting, not just what the store
  * holds.
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement, ReactNode } from 'react';
+import { renderWithProviders } from '../../../tests/renderWithProviders';
 import { initServices, setServices } from '../../app/services';
 import type { HostInfo, OfficeService, SelectionInfo } from '../../services/office';
 import type { OllamaClient, StreamEvent } from '../../services/ollama';
@@ -33,15 +31,6 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
     resolve = res;
   });
   return { promise, resolve };
-}
-
-function wrap(children: ReactNode): ReactElement {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return (
-    <QueryClientProvider client={client}>
-      <FluentProvider theme={webLightTheme}>{children}</FluentProvider>
-    </QueryClientProvider>
-  );
 }
 
 function stubOffice(selection: Promise<SelectionInfo>): Partial<OfficeService> {
@@ -77,7 +66,7 @@ afterEach(() => {
 
 describe('LiteraturePanel', () => {
   it('states the privacy promise above the query, in the ADR-028 wording', () => {
-    render(wrap(<LiteraturePanel />));
+    renderWithProviders(<LiteraturePanel />);
     expect(screen.getByText(/never your document, your excerpts, or your prompts/i)).toBeVisible();
   });
 
@@ -88,7 +77,7 @@ describe('LiteraturePanel', () => {
       ollama: { generate: () => noTokens() } as unknown as OllamaClient,
     });
 
-    render(wrap(<LiteraturePanel />));
+    renderWithProviders(<LiteraturePanel />);
     const button = screen.getByRole('button', { name: /draft a query/i });
     await userEvent.click(button);
 
@@ -112,7 +101,7 @@ describe('LiteraturePanel', () => {
       ollama: { generate: () => noTokens() } as unknown as OllamaClient,
     });
 
-    render(wrap(<LiteraturePanel />));
+    renderWithProviders(<LiteraturePanel />);
     expect(screen.queryByRole('button', { name: /^cancel$/i })).toBeNull();
 
     await userEvent.click(screen.getByRole('button', { name: /draft a query/i }));
@@ -136,7 +125,7 @@ describe('LiteraturePanel', () => {
       office: stubOffice(Promise.resolve({ text: '   ', isEmpty: true })) as OfficeService,
     });
 
-    render(wrap(<LiteraturePanel />));
+    renderWithProviders(<LiteraturePanel />);
     await userEvent.click(screen.getByRole('button', { name: /draft a query/i }));
 
     await waitFor(() => {
@@ -154,7 +143,7 @@ describe('LiteraturePanel', () => {
       },
     });
 
-    render(wrap(<LiteraturePanel />));
+    renderWithProviders(<LiteraturePanel />);
     expect(screen.getByText(/no sources are turned on/i)).toBeVisible();
     expect(screen.getByRole('button', { name: /^search$/i })).toBeDisabled();
   });
@@ -168,7 +157,7 @@ describe('LiteraturePanel', () => {
       failedSources: [{ source: 'PubMed', message: 'HTTP 500' }],
     });
 
-    render(wrap(<LiteraturePanel />));
+    renderWithProviders(<LiteraturePanel />);
     expect(screen.getByText(/PubMed \(HTTP 500\) could not be reached/i)).toBeVisible();
     expect(screen.getByText(/results below are from the sources that did answer/i)).toBeVisible();
   });
@@ -176,14 +165,14 @@ describe('LiteraturePanel', () => {
   it('says nothing when every source answered', () => {
     useLiteratureStore.setState({ phase: 'done', failedSources: [] });
 
-    render(wrap(<LiteraturePanel />));
+    renderWithProviders(<LiteraturePanel />);
     expect(screen.queryByText(/could not be reached/i)).toBeNull();
   });
 
   it('refuses to send a query over the character cap', () => {
     useLiteratureStore.setState({ draft: 'a'.repeat(300), phase: 'ready' });
 
-    render(wrap(<LiteraturePanel />));
+    renderWithProviders(<LiteraturePanel />);
     expect(screen.getByRole('button', { name: /^search$/i })).toBeDisabled();
     expect(screen.getByText(/shorten to 256 or fewer/i)).toBeVisible();
   });
@@ -196,7 +185,7 @@ describe('LiteraturePanel', () => {
       ollama: { generate: () => noTokens() } as unknown as OllamaClient,
     });
 
-    render(wrap(<LiteraturePanel />));
+    renderWithProviders(<LiteraturePanel />);
     const queryBox = screen.getByLabelText('Search query');
     expect(queryBox).toHaveAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter');
 
@@ -235,7 +224,7 @@ describe('LiteraturePanel', () => {
   });
 
   it('keeps a persistent aria-live status region announcing drafting, searching, and result counts', () => {
-    render(wrap(<LiteraturePanel />));
+    renderWithProviders(<LiteraturePanel />);
     const status = screen.getByRole('status');
     expect(status).toHaveAttribute('aria-live', 'polite');
     expect(status).toHaveTextContent('');
@@ -278,8 +267,6 @@ describe('LiteraturePanel', () => {
             signals: { openAlex: null, pubmed: null, crossref: null },
             updates: { checked: false, updates: [] },
             relevance: null,
-            stance: null,
-            tier: 'queued',
           },
         ],
       });

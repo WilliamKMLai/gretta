@@ -20,14 +20,14 @@ import type { LiteratureRecord, OpenAlexSignals, WorkType } from '../../types/li
  * journal with thousands of citations — and null reads as "checked, absent"
  * when it meant "never fetched", the confusion ADR-029 exists to prevent.
  */
-export const DehydratedSourceSchema = z.object({
+const DehydratedSourceSchema = z.object({
   id: z.string().optional(),
   display_name: z.string().nullable().optional(),
   is_in_doaj: z.boolean().optional(),
   is_oa: z.boolean().optional(),
 });
 
-export const FullSourceSchema = z.object({
+const FullSourceSchema = z.object({
   id: z.string(),
   apc_usd: z.number().nullable().optional(),
   summary_stats: z

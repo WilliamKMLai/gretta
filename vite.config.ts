@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { loadTlsOptions, type TlsOptions } from './scripts/lib/tls.mjs';
 
 /**
  * GRETTA Vite configuration (ARCHITECTURE.md §5.3, DECISIONS.md ADR-002).
@@ -19,15 +20,6 @@ import react from '@vitejs/plugin-react';
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 const entry = (name: string): string => fileURLToPath(new URL(name, import.meta.url));
-
-/** 365-day TLS leaf lifetime (within WebKit/Chromium's 398-day cap). */
-const CERT_VALIDITY_DAYS = 365;
-
-interface HttpsServerOptions {
-  ca: Buffer | string;
-  cert: Buffer | string;
-  key: Buffer | string;
-}
 
 /**
  * Computes a build stamp (`<short-sha> · <utc-iso>`) for pre-JS boot diagnostics
@@ -73,14 +65,9 @@ export function grettaHtmlPlugin(buildStamp: string, isBrowserMode: boolean): Pl
  * Falls back to HTTP with a warning so browser-only workflows (and CI containers
  * without a trust store) still function; Word itself requires the HTTPS path.
  */
-async function loadHttpsOptions(): Promise<HttpsServerOptions | undefined> {
+async function loadHttpsOptions(): Promise<TlsOptions | undefined> {
   try {
-    const mod = (await import('office-addin-dev-certs')) as
-      | typeof import('office-addin-dev-certs')
-      | { default: typeof import('office-addin-dev-certs') };
-    const devCerts = 'default' in mod ? mod.default : mod;
-    const { ca, cert, key } = await devCerts.getHttpsServerOptions(CERT_VALIDITY_DAYS);
-    return { ca, cert, key };
+    return await loadTlsOptions();
   } catch (error) {
     console.warn(
       '[gretta] HTTPS dev certificate unavailable — serving over HTTP. ' +
@@ -108,11 +95,6 @@ export default defineConfig(async ({ command, mode }) => {
       open: false,
       // Office webviews cache dev responses aggressively; never let them.
       headers: { 'Cache-Control': 'no-store' },
-      ...(https ? { https } : {}),
-    },
-    preview: {
-      port: 3000,
-      strictPort: true,
       ...(https ? { https } : {}),
     },
     build: {

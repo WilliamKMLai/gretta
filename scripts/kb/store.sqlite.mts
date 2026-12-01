@@ -9,9 +9,7 @@
  * (~3 KB at 768 dims), so a 30 000-chunk collection is ~90 MB. `chunkVectors`
  * packs those blobs into one normalized matrix for `topKPacked` (score.mts)
  * to scan; that path ranks in low-tens-of-ms at the ADR-020 ceiling, why
- * brute-force cosine is the default and sqlite-vec stays deferred. `allChunks`
- * decodes every row into a boxed `number[]` instead — kept for callers that
- * need that shape, but it is not the fast path.
+ * brute-force cosine is the default and sqlite-vec stays deferred.
  *
  * The embedding model is recorded per collection: vectors from different models
  * are not comparable, so a model change invalidates that collection's rows and
@@ -83,11 +81,6 @@ export function contentHash(bytes: Buffer | string): string {
 
 function toBlob(vector: number[]): Buffer {
   return Buffer.from(new Float32Array(vector).buffer);
-}
-
-function fromBlob(blob: Buffer): number[] {
-  const floats = new Float32Array(blob.buffer, blob.byteOffset, blob.byteLength / 4);
-  return Array.from(floats);
 }
 
 const SCHEMA = `
@@ -397,16 +390,6 @@ export class SqliteStore {
     return row ?? null;
   }
 
-  /** Figures of a collection that have never been described. */
-  undescribedFigures(collectionId: string, limit: number): StoredFigure[] {
-    return this.db
-      .prepare(
-        `SELECT * FROM figures WHERE collectionId = ? AND describedAt IS NULL
-         ORDER BY source, page LIMIT ?`,
-      )
-      .all(collectionId, limit) as StoredFigure[];
-  }
-
   /** Stores rendered pixels without touching the description. */
   saveFigureImage(
     figureId: string,
@@ -446,33 +429,6 @@ export class SqliteStore {
     const files = this.fileCountStmt.get(collectionId);
     const chunks = this.chunkCountStmt.get(collectionId);
     return { fileCount: files?.n ?? 0, chunkCount: chunks?.n ?? 0 };
-  }
-
-  /** Every chunk of the given collections, for brute-force cosine ranking. */
-  allChunks(collectionIds: string[]): (StoredChunk & { collectionId: string })[] {
-    if (collectionIds.length === 0) return [];
-    const placeholders = collectionIds.map(() => '?').join(',');
-    const rows = this.db
-      .prepare(
-        `SELECT collectionId, source, page, paragraph, text, embedding
-         FROM chunks WHERE collectionId IN (${placeholders})`,
-      )
-      .all(...collectionIds) as {
-      collectionId: string;
-      source: string;
-      page: number | null;
-      paragraph: number | null;
-      text: string;
-      embedding: Buffer;
-    }[];
-    return rows.map((row) => ({
-      collectionId: row.collectionId,
-      source: row.source,
-      page: row.page,
-      paragraph: row.paragraph,
-      text: row.text,
-      embedding: fromBlob(row.embedding),
-    }));
   }
 
   /**

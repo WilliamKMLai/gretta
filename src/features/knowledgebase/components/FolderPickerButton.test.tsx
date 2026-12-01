@@ -5,24 +5,13 @@
  * the decision surface around it: whether the button is offered at all, and
  * that a cancel is silent rather than an error.
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement, ReactNode } from 'react';
+import { renderWithProviders } from '../../../../tests/renderWithProviders';
 import { setServices } from '../../../app/services';
 import type { KnowledgeBaseClient } from '../../../services/knowledgebase';
 import type { KnowledgeBaseHealth, PickFolderResult } from '../../../types/knowledgebase';
 import { FolderPickerButton } from './FolderPickerButton';
-
-function wrap(children: ReactNode): ReactElement {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return (
-    <QueryClientProvider client={client}>
-      <FluentProvider theme={webLightTheme}>{children}</FluentProvider>
-    </QueryClientProvider>
-  );
-}
 
 function stubKb(health: Partial<KnowledgeBaseHealth>, pick: () => Promise<PickFolderResult>): void {
   setServices({
@@ -38,7 +27,7 @@ const never = (): Promise<PickFolderResult> => Promise.reject(new Error('should 
 describe('FolderPickerButton', () => {
   it('offers the button when the companion says it has a dialog', async () => {
     stubKb({ pickFolder: true }, never);
-    render(wrap(<FolderPickerButton onPicked={vi.fn()} />));
+    renderWithProviders(<FolderPickerButton onPicked={vi.fn()} />);
     expect(await screen.findByRole('button', { name: /choose folder/i })).toBeVisible();
   });
 
@@ -49,7 +38,7 @@ describe('FolderPickerButton', () => {
     // Hidden, not disabled: a visible control that cannot open anything is
     // worse than none, and the text input beside it is a complete way in.
     stubKb(health, never);
-    render(wrap(<FolderPickerButton onPicked={vi.fn()} />));
+    renderWithProviders(<FolderPickerButton onPicked={vi.fn()} />);
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: /choose folder/i })).toBeNull();
     });
@@ -61,7 +50,7 @@ describe('FolderPickerButton', () => {
       Promise.resolve({ ok: true, path: '/Users/you/Documents/References' }),
     );
 
-    render(wrap(<FolderPickerButton onPicked={onPicked} />));
+    renderWithProviders(<FolderPickerButton onPicked={onPicked} />);
     await userEvent.click(await screen.findByRole('button', { name: /choose folder/i }));
 
     await waitFor(() => {
@@ -77,7 +66,7 @@ describe('FolderPickerButton', () => {
       const onPicked = vi.fn();
       stubKb({ pickFolder: true }, () => Promise.resolve({ ok: false, reason }));
 
-      render(wrap(<FolderPickerButton onPicked={onPicked} />));
+      renderWithProviders(<FolderPickerButton onPicked={onPicked} />);
       const button = await screen.findByRole('button', { name: /choose folder/i });
       await userEvent.click(button);
 
@@ -95,7 +84,7 @@ describe('FolderPickerButton', () => {
       Promise.resolve({ ok: false, reason: 'failed', message: 'Not authorised' }),
     );
 
-    render(wrap(<FolderPickerButton onPicked={onPicked} />));
+    renderWithProviders(<FolderPickerButton onPicked={onPicked} />);
     await userEvent.click(await screen.findByRole('button', { name: /choose folder/i }));
 
     await waitFor(() => {
@@ -108,7 +97,7 @@ describe('FolderPickerButton', () => {
     const onPicked = vi.fn();
     stubKb({ pickFolder: true }, () => Promise.reject(new Error('offline')));
 
-    render(wrap(<FolderPickerButton onPicked={onPicked} />));
+    renderWithProviders(<FolderPickerButton onPicked={onPicked} />);
     await userEvent.click(await screen.findByRole('button', { name: /choose folder/i }));
 
     await waitFor(() => {

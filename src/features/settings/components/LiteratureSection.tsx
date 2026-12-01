@@ -28,10 +28,12 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
-import { useModels } from '../../../hooks/useOllamaQueries';
 import { useAppToasts } from '../../../components/toaster';
+import { useModels } from '../../../hooks/useOllamaQueries';
 import { clearCache, useLiteratureStore } from '../../literature';
-import type { UseSettingsFormResult } from '../useSettingsForm';
+import { contactEmailFieldSchema, openAlexKeyFieldSchema } from '../settings.schema';
+import { useSettingsStore } from '../settings.store';
+import { useBufferedInput } from '../useBufferedInput';
 
 const useStyles = makeStyles({
   section: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
@@ -80,11 +82,32 @@ const SOURCES = [
   },
 ] as const satisfies readonly SourceRow[];
 
-export function LiteratureSection({ form, setAndCommit }: UseSettingsFormResult): ReactElement {
+export function LiteratureSection(): ReactElement {
   const styles = useStyles();
-  const { watch, formState } = form;
-  const enabled = watch('litEnabled');
-  const sources = watch('litSources');
+  const enabled = useSettingsStore((state) => state.litEnabled);
+  const sources = useSettingsStore((state) => state.litSources);
+  const verification = useSettingsStore((state) => state.litVerification);
+  const openAlexKey = useSettingsStore((state) => state.litOpenAlexKey);
+  const contactEmail = useSettingsStore((state) => state.litContactEmail);
+  const draftModel = useSettingsStore((state) => state.litDraftModel) ?? '';
+  const setSettings = useSettingsStore((state) => state.setSettings);
+
+  const openAlexKeyInput = useBufferedInput({
+    storeValue: openAlexKey,
+    schema: openAlexKeyFieldSchema,
+    onCommit: (nextKey) => {
+      setSettings({ litOpenAlexKey: nextKey });
+    },
+  });
+
+  const contactEmailInput = useBufferedInput({
+    storeValue: contactEmail,
+    schema: contactEmailFieldSchema,
+    onCommit: (nextEmail) => {
+      setSettings({ litContactEmail: nextEmail });
+    },
+  });
+
   const models = useModels();
   const installed = (models.data ?? []).map((model) => model.name);
   const toasts = useAppToasts();
@@ -110,7 +133,7 @@ export function LiteratureSection({ form, setAndCommit }: UseSettingsFormResult)
           checked={enabled}
           label={enabled ? 'On' : 'Off'}
           onChange={(_, data) => {
-            setAndCommit('litEnabled', data.checked);
+            setSettings({ litEnabled: data.checked });
           }}
         />
       </Field>
@@ -133,10 +156,7 @@ export function LiteratureSection({ form, setAndCommit }: UseSettingsFormResult)
                   checked={sources[key]}
                   label={sources[key] ? 'On' : 'Off'}
                   onChange={(_, data) => {
-                    // The whole object is committed rather than a nested path:
-                    // `litSources` is one validated field, and splitting it
-                    // would let a partial object through the schema.
-                    setAndCommit('litSources', { ...sources, [key]: data.checked });
+                    setSettings({ litSources: { ...sources, [key]: data.checked } });
                   }}
                 />
               </Field>
@@ -148,10 +168,10 @@ export function LiteratureSection({ form, setAndCommit }: UseSettingsFormResult)
             hint="Strongly recommended. The only source of typed post-publication notices, so it can tell a correction from a retraction rather than collapsing both into one flag. It receives the DOIs of results being checked."
           >
             <Switch
-              checked={watch('litVerification')}
-              label={watch('litVerification') ? 'On' : 'Off'}
+              checked={verification}
+              label={verification ? 'On' : 'Off'}
               onChange={(_, data) => {
-                setAndCommit('litVerification', data.checked);
+                setSettings({ litVerification: data.checked });
               }}
             />
           </Field>
@@ -162,13 +182,10 @@ export function LiteratureSection({ form, setAndCommit }: UseSettingsFormResult)
           >
             <Input
               type="password"
-              value={watch('litOpenAlexKey')}
-              onChange={(_, data) => {
-                form.setValue('litOpenAlexKey', data.value);
-              }}
-              onBlur={() => {
-                setAndCommit('litOpenAlexKey', watch('litOpenAlexKey'));
-              }}
+              value={openAlexKeyInput.value}
+              onChange={openAlexKeyInput.onChange}
+              onBlur={openAlexKeyInput.onBlur}
+              onKeyDown={openAlexKeyInput.onKeyDown}
               placeholder="Paste your free key"
             />
           </Field>
@@ -176,17 +193,14 @@ export function LiteratureSection({ form, setAndCommit }: UseSettingsFormResult)
           <Field
             label="Contact email (optional)"
             hint="Crossref and PubMed ask clients to identify themselves and give faster service to those that do. Blank uses the public pool instead — it is your address, and sending it is a choice. OpenAlex no longer uses this; it wants the key above."
-            validationMessage={formState.errors.litContactEmail?.message ?? null}
-            validationState={formState.errors.litContactEmail === undefined ? 'none' : 'error'}
+            validationMessage={contactEmailInput.error}
+            validationState={contactEmailInput.error === null ? 'none' : 'error'}
           >
             <Input
-              value={watch('litContactEmail')}
-              onChange={(_, data) => {
-                form.setValue('litContactEmail', data.value, { shouldValidate: true });
-              }}
-              onBlur={() => {
-                setAndCommit('litContactEmail', watch('litContactEmail'));
-              }}
+              value={contactEmailInput.value}
+              onChange={contactEmailInput.onChange}
+              onBlur={contactEmailInput.onBlur}
+              onKeyDown={contactEmailInput.onKeyDown}
               placeholder="you@institution.edu"
             />
           </Field>
@@ -196,9 +210,10 @@ export function LiteratureSection({ form, setAndCommit }: UseSettingsFormResult)
             hint="A normal text model, not an embedding model — it writes keywords from your selected passage, on your machine. Leave as “Same as the general model” unless you want a smaller, faster one for this. Ranking uses the separate embedding model set under Knowledge base."
           >
             <Select
-              value={watch('litDraftModel')}
+              value={draftModel}
               onChange={(_, data) => {
-                setAndCommit('litDraftModel', data.value);
+                const trimmed = data.value.trim();
+                setSettings({ litDraftModel: trimmed === '' ? null : trimmed });
               }}
             >
               <option value="">Same as the general model</option>

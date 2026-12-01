@@ -1,9 +1,7 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderWithProviders } from '../../../../tests/renderWithProviders';
 import { getServices, setServices } from '../../../app/services';
 import type { KnowledgeBaseClient } from '../../../services/knowledgebase';
 import { MockOfficeService } from '../../../services/office';
@@ -47,25 +45,16 @@ const stubKb = (overrides: Partial<KnowledgeBaseClient> = {}): KnowledgeBaseClie
   ...overrides,
 });
 
-function wrap(children: ReactNode): ReactElement {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return (
-    <FluentProvider theme={webLightTheme}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    </FluentProvider>
-  );
-}
-
 beforeEach(() => {
   setServices({ kb: stubKb(), office: new MockOfficeService({}) });
-  useKnowledgeBaseStore.setState({ boundCollectionIds: [], bindingLoaded: false, progress: {} });
+  useKnowledgeBaseStore.setState({ boundCollectionIds: [], bindingLoaded: false });
   useSettingsStore.setState({ kbEnabled: true });
 });
 
 describe('KbBindingChip', () => {
   it('renders nothing when knowledge base is disabled', () => {
     useSettingsStore.setState({ kbEnabled: false });
-    render(wrap(<KbBindingChip />));
+    renderWithProviders(<KbBindingChip />);
     expect(
       screen.queryByRole('button', { name: /knowledge base collections/i }),
     ).not.toBeInTheDocument();
@@ -73,7 +62,7 @@ describe('KbBindingChip', () => {
 
   it('shows bound status and toggles document collection bindings in-place', async () => {
     const user = userEvent.setup();
-    render(wrap(<KbBindingChip />));
+    renderWithProviders(<KbBindingChip />);
 
     const trigger = screen.getByRole('button', { name: /knowledge base collections/i });
     expect(trigger).toHaveTextContent('KB: None');
@@ -104,7 +93,7 @@ describe('KbBindingChip', () => {
   it('invokes onManage (or header Knowledge base toggle fallback) when Manage… is clicked', async () => {
     const user = userEvent.setup();
     const onManage = vi.fn();
-    const { unmount } = render(wrap(<KbBindingChip onManage={onManage} />));
+    const { unmount } = renderWithProviders(<KbBindingChip onManage={onManage} />);
 
     await user.click(screen.getByRole('button', { name: /knowledge base collections/i }));
     await user.click(await screen.findByRole('menuitem', { name: 'Manage…' }));
@@ -112,17 +101,15 @@ describe('KbBindingChip', () => {
     unmount();
 
     const headerClick = vi.fn();
-    render(
-      wrap(
-        <>
-          <header>
-            <button type="button" aria-label="Knowledge base" onClick={headerClick}>
-              KB Nav
-            </button>
-          </header>
-          <KbBindingChip />
-        </>,
-      ),
+    renderWithProviders(
+      <>
+        <header>
+          <button type="button" aria-label="Knowledge base" onClick={headerClick}>
+            KB Nav
+          </button>
+        </header>
+        <KbBindingChip />
+      </>,
     );
     await user.click(screen.getByRole('button', { name: /knowledge base collections/i }));
     await user.click(await screen.findByRole('menuitem', { name: 'Manage…' }));
@@ -134,7 +121,7 @@ describe('KbBindingChip', () => {
     setServices({
       kb: stubKb({ listCollections: () => Promise.reject(new Error('offline')) }),
     });
-    render(wrap(<KbBindingChip />));
+    renderWithProviders(<KbBindingChip />);
 
     await user.click(screen.getByRole('button', { name: /knowledge base collections/i }));
     expect(await screen.findByText('Companion not running')).toBeInTheDocument();

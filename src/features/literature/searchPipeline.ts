@@ -14,7 +14,6 @@ import {
   embeddableText,
   rankByOverlap,
   rankByRelevance,
-  verificationStatus,
 } from '../../services/literature';
 import type {
   AssessedRecord,
@@ -239,7 +238,7 @@ export async function rank(
     note = `${model} returned an unexpected number of vectors.`;
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    note = `Could not embed with ${model} — ${detail} Check the embedding model under Settings → Connection; it must be an embedding model you have pulled.`;
+    note = `Could not embed with ${model} — ${detail} Check the embedding model under Settings → Knowledge base; it must be an embedding model you have pulled.`;
   }
 
   const ranked = rankByOverlap(
@@ -259,11 +258,9 @@ export async function rank(
 }
 
 /**
- * Ranks a set of assessed records against the passage, derives the
- * hidden-by-verification count, and delivers both to the store. Shared by the
- * cache-hit and network paths in `search()` so a hit is scored exactly the way
- * a fresh search would be, just without the network calls that produced the
- * records in the first place.
+ * Ranks a set of assessed records against the passage and delivers the ordered
+ * list to the store. Shared by the cache-hit and network paths so a hit is
+ * scored the same way a fresh search is.
  */
 export async function deliverRanked(
   assessed: readonly AssessedRecord[],
@@ -276,7 +273,6 @@ export async function deliverRanked(
   setResults: (
     results: AssessedRecord[],
     ranking: RankingMode,
-    hiddenCount: number,
     rankingNote: string | null,
     sentQueries: SourceQuery[],
     failedSources: FailedSource[],
@@ -285,12 +281,10 @@ export async function deliverRanked(
   ordered: AssessedRecord[];
   ranking: RankingMode;
   note: string | null;
-  hidden: number;
 }> {
   const { ordered, ranking, note } = await rank(assessed, passage, ollama, settings, controller);
-  const hidden = ordered.filter((entry) => verificationStatus(entry.signals) === 'limited').length;
-  setResults(ordered, ranking, hidden, note, sentQueries, failedSources);
-  return { ordered, ranking, note, hidden };
+  setResults(ordered, ranking, note, sentQueries, failedSources);
+  return { ordered, ranking, note };
 }
 
 /**
@@ -313,7 +307,6 @@ export async function resolveCacheHit(
   setResults: (
     results: AssessedRecord[],
     ranking: RankingMode,
-    hiddenCount: number,
     rankingNote: string | null,
     sentQueries: SourceQuery[],
     failedSources: FailedSource[],
@@ -324,7 +317,6 @@ export async function resolveCacheHit(
     setResults(
       cached.results,
       cached.ranking,
-      cached.hiddenCount,
       cached.rankingNote,
       cached.sentQueries,
       cached.failedSources,
@@ -332,7 +324,7 @@ export async function resolveCacheHit(
     return;
   }
 
-  const { ordered, ranking, note, hidden } = await deliverRanked(
+  const { ordered, ranking, note } = await deliverRanked(
     cached.results,
     cached.sentQueries,
     cached.failedSources,
@@ -345,7 +337,6 @@ export async function resolveCacheHit(
   await writeCache(cacheEntryKey, {
     results: ordered,
     ranking,
-    hiddenCount: hidden,
     rankingNote: note,
     sentQueries: cached.sentQueries,
     failedSources: cached.failedSources,

@@ -1,9 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement } from 'react';
+import { renderWithProviders } from '../../../../tests/renderWithProviders';
 import { initServices, setServices } from '../../../app/services';
 import type { HostInfo } from '../../../services/office';
 import type { OllamaClient } from '../../../services/ollama';
@@ -34,15 +33,6 @@ const stubClient = (health: OllamaClient['health']): OllamaClient => ({
   },
 });
 
-function wrap(children: ReactNode): ReactElement {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return (
-    <FluentProvider theme={webLightTheme}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    </FluentProvider>
-  );
-}
-
 beforeEach(() => {
   window.localStorage.clear();
   useSettingsStore.setState(initialSettings, true);
@@ -55,7 +45,7 @@ describe('ConnectionBanner', () => {
   it('renders nothing while the daemon is healthy', async () => {
     const health = vi.fn(() => Promise.resolve({ version: '0.9.9' }));
     setServices({ ollama: stubClient(health) });
-    render(wrap(<ConnectionBanner platform="unknown" />));
+    renderWithProviders(<ConnectionBanner platform="unknown" />);
     await waitFor(() => {
       expect(health).toHaveBeenCalled();
     });
@@ -68,7 +58,7 @@ describe('ConnectionBanner', () => {
         Promise.reject(new OllamaError('offline', 'fetch failed: connection refused')),
       ),
     });
-    render(wrap(<ConnectionBanner platform="PC" />));
+    renderWithProviders(<ConnectionBanner platform="PC" />);
     expect(await screen.findByText(/Can't reach Ollama at/)).toBeInTheDocument();
     expect(screen.getByText(/ollama serve/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
@@ -78,7 +68,7 @@ describe('ConnectionBanner', () => {
     setServices({
       ollama: stubClient(() => Promise.reject(new OllamaError('cors-or-mixed-content', 'blocked'))),
     });
-    render(wrap(<ConnectionBanner platform="Mac" />));
+    renderWithProviders(<ConnectionBanner platform="Mac" />);
     expect(await screen.findByText('Word on Mac blocks plain-HTTP requests')).toBeInTheDocument();
     expect(screen.getByText(/pnpm proxy/)).toBeInTheDocument();
   });
@@ -107,7 +97,7 @@ describe('ConnectionBanner', () => {
       );
     }
 
-    render(wrap(<Harness />));
+    renderWithProviders(<Harness />);
     await user.click(await screen.findByRole('button', { name: 'Open settings' }));
 
     await waitFor(() => {

@@ -4,7 +4,7 @@
  */
 import type { OllamaClient } from '../../services/ollama';
 import type { AssessedRecord, LiteratureRecord } from '../../types/literature';
-import { hashPassage, readCache, writeCache } from './cache';
+import { hashPassage, listEntries, writeCache } from './cache';
 import type { CacheEntry } from './cache';
 import { mergeRecords, rank, resolveCacheHit } from './searchPipeline';
 
@@ -28,8 +28,6 @@ function record(id: string): AssessedRecord {
     signals: { openAlex: null, pubmed: null, crossref: null },
     updates: { checked: false, updates: [] },
     relevance: 0.9,
-    stance: null,
-    tier: 'queued',
   };
 }
 
@@ -39,7 +37,6 @@ function cachedEntry(passage: string): CacheEntry {
     storedAt: new Date().toISOString(),
     results: [record('a')],
     ranking: 'semantic',
-    hiddenCount: 0,
     rankingNote: null,
     sentQueries: [{ source: 'PubMed', query: 'cats' }],
     failedSources: [],
@@ -527,7 +524,6 @@ describe('resolveCacheHit', () => {
     expect(setResults).toHaveBeenCalledWith(
       cached.results,
       cached.ranking,
-      cached.hiddenCount,
       cached.rankingNote,
       cached.sentQueries,
       cached.failedSources,
@@ -556,7 +552,7 @@ describe('resolveCacheHit', () => {
     expect(embed).toHaveBeenCalled();
     expect(setResults).toHaveBeenCalled();
 
-    const updated = await readCache('k');
+    const [updated] = await listEntries();
     expect(updated?.passageHash).toBe(hashPassage('a completely different passage'));
     expect(updated?.passageHash).not.toBe(cached.passageHash);
   });

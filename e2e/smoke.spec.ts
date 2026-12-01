@@ -3,7 +3,7 @@
  * chat surface + Mock Word Document Workbench complete a full selection →
  * NDJSON stream → Replace selection loop offline.
  */
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
@@ -11,12 +11,169 @@ const CORS_HEADERS = {
   'access-control-allow-methods': 'GET, POST, OPTIONS',
 };
 
-test('shell renders and views switch', async ({ page }) => {
-  // Stub the synchronous Office.js CDN script so browser-mode E2E stays offline/hermetic;
-  // detectHostInfo maps missing global Office to { available: false }.
+interface MockModelSpec {
+  name: string;
+  size: number;
+  parameterSize: string;
+  family: string;
+  vision?: boolean;
+}
+
+interface MockChatMessage {
+  content: string;
+  images?: string[];
+}
+
+interface MockChatRequest {
+  model?: string;
+  messages?: MockChatMessage[];
+}
+
+interface MockOllamaOptions {
+  models: readonly [MockModelSpec, ...MockModelSpec[]];
+  chatChunks: readonly [string, string];
+  rejectImages?: boolean;
+}
+
+const LLAMA_MODEL: MockModelSpec = {
+  name: 'llama3.1:8b',
+  size: 4_700_000_000,
+  parameterSize: '8B',
+  family: 'llama',
+};
+
+const QWEN_VISION_MODEL: MockModelSpec = {
+  name: 'qwen2.5vl:7b',
+  size: 5_200_000_000,
+  parameterSize: '7B',
+  family: 'qwen2vl',
+  vision: true,
+};
+
+/**
+ * Stubs the synchronous Office.js CDN script so browser-mode E2E stays
+ * offline/hermetic; `detectHostInfo` maps missing global `Office` to
+ * `{ available: false }`.
+ */
+async function stubOfficeJs(page: Page): Promise<void> {
   await page.route('https://appsforoffice.microsoft.com/**', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
   });
+}
+
+/**
+ * Installs an offline loopback Ollama mock (`127.0.0.1:11434`) handling CORS
+ * preflights, `/api/version`, `/api/tags`, `/api/show`, and NDJSON `/api/chat`.
+ */
+async function mockOllamaPage(
+  page: Page,
+  options: MockOllamaOptions,
+): Promise<{ chatRequests: MockChatRequest[] }> {
+  const chatRequests: MockChatRequest[] = [];
+
+  await page.route('http://127.0.0.1:11434/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      return;
+    }
+
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/version') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({ version: '0.6.0' }),
+      });
+      return;
+    }
+
+    if (url.pathname === '/api/tags') {
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          models: options.models.map((m) => ({
+            name: m.name,
+            size: m.size,
+            modified_at: '2026-07-01T00:00:00Z',
+            details: { parameter_size: m.parameterSize, quantization_level: 'Q4_K_M' },
+          })),
+        }),
+      });
+      return;
+    }
+
+    if (url.pathname === '/api/show') {
+      const showReq = JSON.parse(route.request().postData() ?? '{}') as {
+        name?: string;
+        model?: string;
+      };
+      const queriedModel = showReq.model ?? showReq.name ?? '';
+      const spec = options.models.find((m) => m.name === queriedModel) ?? options.models[0];
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          details: {
+            family: spec.family,
+            parameter_size: spec.parameterSize,
+            format: 'gguf',
+          },
+          capabilities: spec.vision === true ? ['completion', 'vision'] : ['completion'],
+        }),
+      });
+      return;
+    }
+
+    if (url.pathname === '/api/chat') {
+      const payload = JSON.parse(route.request().postData() ?? '{}') as MockChatRequest;
+      chatRequests.push(payload);
+
+      if (
+        options.rejectImages === true &&
+        payload.messages?.some((m) => (m.images?.length ?? 0) > 0) === true
+      ) {
+        await route.fulfill({
+          status: 400,
+          headers: CORS_HEADERS,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'this model does not support image input' }),
+        });
+        return;
+      }
+
+      const [firstChunk, secondChunk] = options.chatChunks;
+      const ndjson = [
+        JSON.stringify({ message: { content: firstChunk }, done: false }),
+        JSON.stringify({
+          message: { content: secondChunk },
+          done: true,
+          total_duration: 95_000_000,
+          eval_count: 8,
+          prompt_eval_count: 24,
+          eval_duration: 80_000_000,
+        }),
+      ].join('\n');
+      await route.fulfill({
+        status: 200,
+        headers: CORS_HEADERS,
+        contentType: 'application/x-ndjson',
+        body: `${ndjson}\n`,
+      });
+      return;
+    }
+
+    await route.fulfill({ status: 404, headers: CORS_HEADERS, body: '' });
+  });
+
+  return { chatRequests };
+}
+
+test('shell renders and views switch', async ({ page }) => {
+  await stubOfficeJs(page);
 
   await page.goto('/taskpane.html');
 
@@ -53,79 +210,10 @@ test('selects mock document text, streams NDJSON response, and replaces selectio
   page,
 }) => {
   await page.setViewportSize({ width: 960, height: 720 });
-
-  await page.route('https://appsforoffice.microsoft.com/**', async (route) => {
-    await route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
-  });
-
-  const chatRequests: string[] = [];
-  await page.route('http://127.0.0.1:11434/**', async (route) => {
-    if (route.request().method() === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers: CORS_HEADERS });
-      return;
-    }
-    const url = new URL(route.request().url());
-    if (url.pathname === '/api/version') {
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/json',
-        body: JSON.stringify({ version: '0.6.0' }),
-      });
-      return;
-    }
-    if (url.pathname === '/api/tags') {
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          models: [
-            {
-              name: 'llama3.1:8b',
-              size: 4_700_000_000,
-              modified_at: '2026-07-01T00:00:00Z',
-              details: { parameter_size: '8B', quantization_level: 'Q4_K_M' },
-            },
-          ],
-        }),
-      });
-      return;
-    }
-    if (url.pathname === '/api/show') {
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          details: { family: 'llama', parameter_size: '8B', format: 'gguf' },
-          capabilities: ['completion'],
-        }),
-      });
-      return;
-    }
-    if (url.pathname === '/api/chat') {
-      chatRequests.push(route.request().postData() ?? '');
-      const ndjson = [
-        JSON.stringify({ message: { content: 'Tightened ' }, done: false }),
-        JSON.stringify({
-          message: { content: 'manuscript sentence.' },
-          done: true,
-          total_duration: 120_000_000,
-          eval_count: 6,
-          prompt_eval_count: 24,
-          eval_duration: 100_000_000,
-        }),
-      ].join('\n');
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/x-ndjson',
-        body: `${ndjson}\n`,
-      });
-      return;
-    }
-    await route.fulfill({ status: 404, headers: CORS_HEADERS, body: '' });
+  await stubOfficeJs(page);
+  const { chatRequests } = await mockOllamaPage(page, {
+    models: [LLAMA_MODEL],
+    chatChunks: ['Tightened ', 'manuscript sentence.'],
   });
 
   await page.goto('/taskpane.html');
@@ -167,7 +255,7 @@ test('selects mock document text, streams NDJSON response, and replaces selectio
   await page.getByRole('button', { name: 'Generate' }).click();
 
   await expect(page.getByText('Tightened manuscript sentence.')).toBeVisible();
-  expect(chatRequests[0]).toContain(targetSnippet);
+  expect(JSON.stringify(chatRequests[0])).toContain(targetSnippet);
 
   await page.getByRole('button', { name: 'Replace', exact: true }).click();
   await expect(docTextarea).toHaveValue(
@@ -179,85 +267,10 @@ test('registers figure-only selection live in AttachmentStrip and streams vision
   page,
 }) => {
   await page.setViewportSize({ width: 960, height: 720 });
-
-  await page.route('https://appsforoffice.microsoft.com/**', async (route) => {
-    await route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
-  });
-
-  const chatRequests: { model?: string; messages?: { content: string; images?: string[] }[] }[] =
-    [];
-  await page.route('http://127.0.0.1:11434/**', async (route) => {
-    if (route.request().method() === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers: CORS_HEADERS });
-      return;
-    }
-    const url = new URL(route.request().url());
-    if (url.pathname === '/api/version') {
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/json',
-        body: JSON.stringify({ version: '0.6.0' }),
-      });
-      return;
-    }
-    if (url.pathname === '/api/tags') {
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          models: [
-            {
-              name: 'qwen2.5vl:7b',
-              size: 5_200_000_000,
-              modified_at: '2026-07-01T00:00:00Z',
-              details: { parameter_size: '7B', quantization_level: 'Q4_K_M' },
-            },
-          ],
-        }),
-      });
-      return;
-    }
-    if (url.pathname === '/api/show') {
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          details: { family: 'qwen2vl', parameter_size: '7B', format: 'gguf' },
-          capabilities: ['completion', 'vision'],
-        }),
-      });
-      return;
-    }
-    if (url.pathname === '/api/chat') {
-      chatRequests.push(
-        JSON.parse(route.request().postData() ?? '{}') as {
-          model?: string;
-          messages?: { content: string; images?: string[] }[];
-        },
-      );
-      const ndjson = [
-        JSON.stringify({ message: { content: 'Figure 1 shows ' }, done: false }),
-        JSON.stringify({
-          message: { content: 'a dose-dependent increase.' },
-          done: true,
-          total_duration: 95_000_000,
-          eval_count: 8,
-          prompt_eval_count: 1620,
-          eval_duration: 80_000_000,
-        }),
-      ].join('\n');
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/x-ndjson',
-        body: `${ndjson}\n`,
-      });
-      return;
-    }
-    await route.fulfill({ status: 404, headers: CORS_HEADERS, body: '' });
+  await stubOfficeJs(page);
+  const { chatRequests } = await mockOllamaPage(page, {
+    models: [QWEN_VISION_MODEL],
+    chatChunks: ['Figure 1 shows ', 'a dose-dependent increase.'],
   });
 
   await page.goto('/taskpane.html');
@@ -310,109 +323,11 @@ test('does not crash or block typed prompts when selecting a figure with a non-v
   page,
 }) => {
   await page.setViewportSize({ width: 960, height: 720 });
-
-  await page.route('https://appsforoffice.microsoft.com/**', async (route) => {
-    await route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
-  });
-
-  const chatRequests: { model?: string; messages?: { content: string; images?: string[] }[] }[] =
-    [];
-  await page.route('http://127.0.0.1:11434/**', async (route) => {
-    if (route.request().method() === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers: CORS_HEADERS });
-      return;
-    }
-    const url = new URL(route.request().url());
-    if (url.pathname === '/api/version') {
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/json',
-        body: JSON.stringify({ version: '0.6.0' }),
-      });
-      return;
-    }
-    if (url.pathname === '/api/tags') {
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          models: [
-            {
-              name: 'llama3.1:8b',
-              size: 4_700_000_000,
-              modified_at: '2026-07-01T00:00:00Z',
-              details: { parameter_size: '8B', quantization_level: 'Q4_K_M' },
-            },
-            {
-              name: 'qwen2.5vl:7b',
-              size: 5_200_000_000,
-              modified_at: '2026-07-01T00:00:00Z',
-              details: { parameter_size: '7B', quantization_level: 'Q4_K_M' },
-            },
-          ],
-        }),
-      });
-      return;
-    }
-    if (url.pathname === '/api/show') {
-      const showReq = JSON.parse(route.request().postData() ?? '{}') as {
-        name?: string;
-        model?: string;
-      };
-      const queriedModel = showReq.model ?? showReq.name ?? '';
-      const isVision = queriedModel === 'qwen2.5vl:7b';
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          details: {
-            family: isVision ? 'qwen2vl' : 'llama',
-            parameter_size: isVision ? '7B' : '8B',
-            format: 'gguf',
-          },
-          capabilities: isVision ? ['completion', 'vision'] : ['completion'],
-        }),
-      });
-      return;
-    }
-    if (url.pathname === '/api/chat') {
-      const payload = JSON.parse(route.request().postData() ?? '{}') as {
-        model?: string;
-        messages?: { content: string; images?: string[] }[];
-      };
-      chatRequests.push(payload);
-      if (payload.messages?.some((m) => (m.images?.length ?? 0) > 0)) {
-        await route.fulfill({
-          status: 400,
-          headers: CORS_HEADERS,
-          contentType: 'application/json',
-          body: JSON.stringify({ error: 'this model does not support image input' }),
-        });
-        return;
-      }
-      const ndjson = [
-        JSON.stringify({ message: { content: 'Answered cleanly from text.' }, done: false }),
-        JSON.stringify({
-          message: { content: '' },
-          done: true,
-          total_duration: 50_000_000,
-          eval_count: 5,
-          prompt_eval_count: 16,
-          eval_duration: 40_000_000,
-        }),
-      ].join('\n');
-      await route.fulfill({
-        status: 200,
-        headers: CORS_HEADERS,
-        contentType: 'application/x-ndjson',
-        body: `${ndjson}\n`,
-      });
-      return;
-    }
-    await route.fulfill({ status: 404, headers: CORS_HEADERS, body: '' });
+  await stubOfficeJs(page);
+  const { chatRequests } = await mockOllamaPage(page, {
+    models: [LLAMA_MODEL, QWEN_VISION_MODEL],
+    chatChunks: ['Answered cleanly from text.', ''],
+    rejectImages: true,
   });
 
   await page.goto('/taskpane.html');

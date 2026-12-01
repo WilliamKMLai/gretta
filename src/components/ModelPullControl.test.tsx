@@ -1,33 +1,33 @@
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement, ReactNode } from 'react';
-import { ModelPullControl } from './ModelPullControl';
+import { renderWithProviders } from '../../tests/renderWithProviders';
+import { ModelPullControl, type ModelPullHandle } from './ModelPullControl';
 
-function wrap(children: ReactNode): ReactElement {
-  return <FluentProvider theme={webLightTheme}>{children}</FluentProvider>;
+function makePull(overrides: Partial<ModelPullHandle> = {}): ModelPullHandle {
+  return {
+    isPulling: false,
+    status: null,
+    completed: null,
+    total: null,
+    fraction: undefined,
+    error: null,
+    startPull: vi.fn(),
+    cancelPull: vi.fn(),
+    ...overrides,
+  };
 }
 
 describe('ModelPullControl', () => {
   it('renders idle download button with size hint and ADR-028 outbound-download disclosure', async () => {
     const user = userEvent.setup();
-    const onStart = vi.fn();
+    const startPull = vi.fn();
 
-    render(
-      wrap(
-        <ModelPullControl
-          modelName="llama3.1:8b"
-          sizeHint="~4.7 GB"
-          isPulling={false}
-          status={null}
-          completed={null}
-          total={null}
-          fraction={undefined}
-          error={null}
-          onStart={onStart}
-          onCancel={vi.fn()}
-        />,
-      ),
+    renderWithProviders(
+      <ModelPullControl
+        modelName="llama3.1:8b"
+        sizeHint="~4.7 GB"
+        pull={makePull({ startPull })}
+      />,
     );
 
     const button = screen.getByRole('button', { name: 'Download llama3.1:8b (~4.7 GB)' });
@@ -37,28 +37,23 @@ describe('ModelPullControl', () => {
     ).toBeInTheDocument();
 
     await user.click(button);
-    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(startPull).toHaveBeenCalledTimes(1);
   });
 
   it('renders indeterminate progress when total is absent and determinate progress with bytes/percent when present', async () => {
     const user = userEvent.setup();
-    const onCancel = vi.fn();
+    const cancelPull = vi.fn();
 
-    const { rerender } = render(
-      wrap(
-        <ModelPullControl
-          modelName="llama3.1:8b"
-          sizeHint="~4.7 GB"
-          isPulling={true}
-          status="pulling manifest"
-          completed={null}
-          total={null}
-          fraction={undefined}
-          error={null}
-          onStart={vi.fn()}
-          onCancel={onCancel}
-        />,
-      ),
+    const { rerender } = renderWithProviders(
+      <ModelPullControl
+        modelName="llama3.1:8b"
+        sizeHint="~4.7 GB"
+        pull={makePull({
+          isPulling: true,
+          status: 'pulling manifest',
+          cancelPull,
+        })}
+      />,
     );
 
     expect(
@@ -67,20 +62,18 @@ describe('ModelPullControl', () => {
     expect(screen.getByText('pulling manifest')).toHaveAttribute('aria-live', 'polite');
 
     rerender(
-      wrap(
-        <ModelPullControl
-          modelName="llama3.1:8b"
-          sizeHint="~4.7 GB"
-          isPulling={true}
-          status="pulling 8eeb52dfb3bb"
-          completed={2_350_000_000}
-          total={4_700_000_000}
-          fraction={0.5}
-          error={null}
-          onStart={vi.fn()}
-          onCancel={onCancel}
-        />,
-      ),
+      <ModelPullControl
+        modelName="llama3.1:8b"
+        sizeHint="~4.7 GB"
+        pull={makePull({
+          isPulling: true,
+          status: 'pulling 8eeb52dfb3bb',
+          completed: 2_350_000_000,
+          total: 4_700_000_000,
+          fraction: 0.5,
+          cancelPull,
+        })}
+      />,
     );
 
     expect(screen.getByRole('progressbar', { name: 'Downloading llama3.1:8b' })).toHaveAttribute(
@@ -90,27 +83,21 @@ describe('ModelPullControl', () => {
     expect(screen.getByText(/2\.4 GB \/ 4\.7 GB \(50%\)/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(cancelPull).toHaveBeenCalledTimes(1);
   });
 
   it('renders a retryable error state while preserving ADR-028 disclosure', async () => {
     const user = userEvent.setup();
-    const onStart = vi.fn();
+    const startPull = vi.fn();
 
-    render(
-      wrap(
-        <ModelPullControl
-          modelName="nomic-embed-text:latest"
-          isPulling={false}
-          status={null}
-          completed={null}
-          total={null}
-          fraction={undefined}
-          error="pull model manifest: file does not exist"
-          onStart={onStart}
-          onCancel={vi.fn()}
-        />,
-      ),
+    renderWithProviders(
+      <ModelPullControl
+        modelName="nomic-embed-text:latest"
+        pull={makePull({
+          error: 'pull model manifest: file does not exist',
+          startPull,
+        })}
+      />,
     );
 
     expect(screen.getByRole('alert')).toHaveTextContent('pull model manifest: file does not exist');
@@ -122,6 +109,6 @@ describe('ModelPullControl', () => {
       name: 'Retry download: nomic-embed-text:latest (~274 MB)',
     });
     await user.click(retry);
-    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(startPull).toHaveBeenCalledTimes(1);
   });
 });

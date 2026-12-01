@@ -4,18 +4,27 @@
  * has already been impolite.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { LiteratureError } from '../../types/errors';
 import {
   FALLBACK_INTERVAL_MS,
   MAX_BACKOFF_MS,
   abortableSleep,
   backoffMs,
-  buildUserAgent,
+  chunk,
+  createPacedRequester,
   minIntervalMs,
   parseRateLimit,
   withContact,
 } from './etiquette';
 
 const headers = (entries: Record<string, string>): Headers => new Headers(entries);
+
+describe('chunk', () => {
+  it('splits items into fixed-size batches and preserves a partial tail', () => {
+    expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+    expect(chunk([], 3)).toEqual([]);
+  });
+});
 
 describe('parseRateLimit', () => {
   it('reads the advertised limit and interval', () => {
@@ -70,22 +79,6 @@ describe('backoffMs', () => {
 
   it('ignores an unparseable Retry-After instead of waiting forever', () => {
     expect(backoffMs(0, 'soon')).toBe(1_000);
-  });
-});
-
-describe('buildUserAgent', () => {
-  it('identifies the tool even with no contact address', () => {
-    const agent = buildUserAgent('1.2.3', null);
-    expect(agent).toContain('GRETTA/1.2.3');
-    expect(agent).not.toContain('mailto:');
-  });
-
-  it('appends the address when one is configured', () => {
-    expect(buildUserAgent('1.2.3', 'sci@example.org')).toContain('mailto:sci@example.org');
-  });
-
-  it('treats a blank address as absent rather than sending an empty mailto', () => {
-    expect(buildUserAgent('1.2.3', '   ')).not.toContain('mailto:');
   });
 });
 
@@ -144,5 +137,83 @@ describe('abortableSleep', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('createPacedRequester', () => {
+  it('learns server-advertised pacing, retries 5xx, and surfaces custom 429 copy', async () => {
+    let call = 0;
+    const transport = vi.fn(() => {
+      call += 1;
+      if (call === 1) {
+        return Promise.resolve(
+          new Response('', {
+            status: 503,
+            headers: {
+              'Retry-After': '0',
+              'X-Rate-Limit-Limit': '1000',
+              'X-Rate-Limit-Interval': '1s',
+            },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response('{"ok":true}', {
+          status: 200,
+          headers: {
+            'X-Rate-Limit-Limit': '1000',
+            'X-Rate-Limit-Interval': '1s',
+          },
+        }),
+      );
+    });
+
+    const request = createPacedRequester<unknown>({
+      source: 'openalex',
+      label: 'OpenAlex',
+      headers: { Accept: 'application/json' },
+      parseResponse: (res) => res.json() as Promise<unknown>,
+      transport,
+      initialPacingMs: 0,
+    });
+
+    await expect(request('https://api.openalex.org/works')).resolves.toEqual({ ok: true });
+    expect(transport).toHaveBeenCalledTimes(2);
+
+    const throttled = createPacedRequester<unknown>({
+      source: 'openalex',
+      label: 'OpenAlex',
+      parseResponse: (res) => res.json() as Promise<unknown>,
+      rateLimitedMessage: 'Custom 429 guidance.',
+      transport: () =>
+        Promise.resolve(new Response('', { status: 429, headers: { 'Retry-After': '0' } })),
+      initialPacingMs: 0,
+    });
+
+    await expect(throttled('https://api.openalex.org/works')).rejects.toEqual(
+      expect.objectContaining({
+        kind: 'rate-limited',
+        source: 'openalex',
+        message: 'Custom 429 guidance.',
+      }),
+    );
+  });
+
+  it('normalizes transport failures to offline while letting caller aborts pass through', async () => {
+    const offline = createPacedRequester<string>({
+      source: 'pubmed',
+      label: 'PubMed',
+      parseResponse: (res) => res.text(),
+      transport: () => Promise.reject(new TypeError('network down')),
+      initialPacingMs: 0,
+    });
+
+    await expect(offline('https://example.org')).rejects.toBeInstanceOf(LiteratureError);
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(offline('https://example.org', controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
   });
 });

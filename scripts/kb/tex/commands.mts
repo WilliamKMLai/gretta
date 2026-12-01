@@ -4,18 +4,17 @@
  * A single left-to-right scan dispatches each `\command` to one of four
  * treatments by name (preserve / heading / unwrap / drop-with-argument);
  * anything not in one of those lists falls through to the generic rule at
- * the bottom of the table. Citation/ref commands are preserved outright —
- * gated on `PRESERVE_MATH_AND_CITATIONS`, this pipeline's one reversible
- * design choice (see strip.mts) — so they must be excluded from the generic
- * fallback explicitly, or it would strip them like any other unrecognized
- * command with a brace argument.
+ * the bottom of the table. Citation/ref commands are preserved outright so
+ * retrieved context remains directly reusable in LaTeX documents; they are
+ * excluded from the generic fallback explicitly, or it would strip them like
+ * any other unrecognized command with a brace argument.
  *
  * Nesting (`\textbf{Bold \emph{and italic}}`) is handled by re-running the
  * scan to a fixed point rather than recursing per match: unwrapping
  * `\textbf` exposes its argument's raw `\emph{...}` as ordinary top-level
  * text, which the next round then finds and unwraps in turn.
  */
-import { extractBraceArg } from '../brace-scan.mts';
+import { MAX_SCAN_ITERATIONS, extractBraceArg } from '../brace-scan.mts';
 
 const HEADING_COMMANDS = ['section', 'subsection', 'subsubsection'];
 const UNWRAP_COMMANDS = [
@@ -55,8 +54,8 @@ const SPACING_COMMANDS = ['quad', 'qquad'];
 
 type Category = 'preserve' | 'heading' | 'unwrap' | 'drop' | 'spacing' | null;
 
-function categoryFor(name: string, preserveCitations: boolean): Category {
-  if (PRESERVE_COMMANDS.includes(name)) return preserveCitations ? 'preserve' : 'drop';
+function categoryFor(name: string): Category {
+  if (PRESERVE_COMMANDS.includes(name)) return 'preserve';
   if (HEADING_COMMANDS.includes(name)) return 'heading';
   if (UNWRAP_COMMANDS.includes(name)) return 'unwrap';
   if (DROP_WITH_ARG_COMMANDS.includes(name)) return 'drop';
@@ -64,12 +63,10 @@ function categoryFor(name: string, preserveCitations: boolean): Category {
   return null; // falls through to the generic "unknown command" rule
 }
 
-const MAX_SCAN_ITERATIONS = 5000;
-
 /** One left-to-right pass: dispatches every `\command` it finds by name and
  * returns the fully-rewritten text. Does not itself handle nesting — see
  * `handleCommands`, which repeats this to a fixed point. */
-function handleCommandsOnce(text: string, preserveCitations: boolean): string {
+function handleCommandsOnce(text: string): string {
   const pattern = /\\([a-zA-Z]+)\*?/gu;
   let output = '';
   let cursor = 0;
@@ -104,7 +101,7 @@ function handleCommandsOnce(text: string, preserveCitations: boolean): string {
     }
 
     const whole = text.slice(match.index, argEnd);
-    const category = categoryFor(name, preserveCitations);
+    const category = categoryFor(name);
     let replacement: string;
     switch (category) {
       case 'preserve':
@@ -139,10 +136,10 @@ function handleCommandsOnce(text: string, preserveCitations: boolean): string {
 /** Repeats `handleCommandsOnce` until nothing changes (nested commands
  * resolve one unwrap per round) or `maxRounds` is hit — LaTeX inline
  * formatting is never nested deeply enough in practice to need more. */
-export function handleCommands(text: string, preserveCitations: boolean, maxRounds = 4): string {
+export function handleCommands(text: string, maxRounds = 4): string {
   let result = text;
   for (let round = 0; round < maxRounds; round += 1) {
-    const next = handleCommandsOnce(result, preserveCitations);
+    const next = handleCommandsOnce(result);
     if (next === result) break;
     result = next;
   }

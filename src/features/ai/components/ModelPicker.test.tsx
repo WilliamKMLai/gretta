@@ -1,8 +1,6 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement, ReactNode } from 'react';
+import { renderWithProviders } from '../../../../tests/renderWithProviders';
 import { initServices, setServices } from '../../../app/services';
 import type { HostInfo } from '../../../services/office';
 import type { OllamaClient, OllamaModel } from '../../../services/ollama';
@@ -42,15 +40,6 @@ const stubClient = (overrides: Partial<OllamaClient> = {}): OllamaClient => ({
   ...overrides,
 });
 
-function wrap(children: ReactNode): ReactElement {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return (
-    <FluentProvider theme={webLightTheme}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    </FluentProvider>
-  );
-}
-
 beforeEach(() => {
   window.localStorage.clear();
   useSettingsStore.setState(initialSettings, true);
@@ -62,7 +51,7 @@ afterEach(() => {
 describe('ModelPicker', () => {
   it('shows the loading state while the list is pending', () => {
     setServices({ ollama: stubClient({ listModels: () => new Promise(() => undefined) }) });
-    render(wrap(<ModelPicker />));
+    renderWithProviders(<ModelPicker />);
     expect(screen.getByRole('combobox', { name: 'Model' })).toBeDisabled();
     expect(screen.getByText('Loading models…')).toBeInTheDocument();
   });
@@ -82,7 +71,7 @@ describe('ModelPicker', () => {
         pullModel,
       }),
     });
-    render(wrap(<ModelPicker />));
+    renderWithProviders(<ModelPicker />);
     await waitFor(() => {
       expect(screen.getByText('No models installed')).toBeInTheDocument();
     });
@@ -102,7 +91,7 @@ describe('ModelPicker', () => {
   it('persists the selection to settings.defaultModel', async () => {
     const user = userEvent.setup();
     setServices({ ollama: stubClient() });
-    render(wrap(<ModelPicker />));
+    renderWithProviders(<ModelPicker />);
     await waitFor(() => {
       expect(screen.getByRole('combobox', { name: 'Model' })).toBeEnabled();
     });
@@ -133,7 +122,7 @@ describe('ModelPicker', () => {
       }),
     });
 
-    render(wrap(<ModelPicker />));
+    renderWithProviders(<ModelPicker />);
 
     await waitFor(() => {
       expect(useSettingsStore.getState().defaultModel).toBe('llama3.1:8b');
@@ -154,7 +143,7 @@ describe('ModelPicker', () => {
       quantization: 'F16',
     };
     setServices({ ollama: stubClient({ listModels: () => Promise.resolve([embedOnly]) }) });
-    render(wrap(<ModelPicker />));
+    renderWithProviders(<ModelPicker />);
 
     await waitFor(() => {
       expect(screen.getByText('No models installed')).toBeInTheDocument();

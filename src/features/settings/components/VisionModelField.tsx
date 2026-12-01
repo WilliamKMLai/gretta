@@ -20,24 +20,9 @@ import { Field, Select, makeStyles, tokens } from '@fluentui/react-components';
 import { ModelPullControl } from '../../../components/ModelPullControl';
 import { isModelInstalled, useModelPull } from '../../../hooks/useModelPull';
 import { useModelDetails, useModels } from '../../../hooks/useOllamaQueries';
+import { RECOMMENDED_VISION_MODEL, looksLikeVisionModel } from '../../../utils/models';
 import { VISION_CAPABILITY } from '../../ai';
-import type { UseSettingsFormResult } from '../useSettingsForm';
-
-const RECOMMENDED_VISION_MODEL = 'llava:7b';
-const VISION_NAME_HINTS = [
-  'llava',
-  'vision',
-  'vl',
-  'moondream',
-  'pixtral',
-  'bakllava',
-  'minicpm-v',
-] as const;
-
-function looksLikeVisionModel(name: string): boolean {
-  const lower = name.toLowerCase();
-  return VISION_NAME_HINTS.some((hint) => lower.includes(hint));
-}
+import { useSettingsStore } from '../settings.store';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
@@ -79,17 +64,14 @@ function describeCapability(
     : explainNoVision(effectiveModel, details.data.format);
 }
 
-/** Only the two form handles this field touches — `resetForm` is the panel's. */
-export type VisionModelFieldProps = Pick<UseSettingsFormResult, 'form' | 'setAndCommit'>;
-
-export function VisionModelField({ form, setAndCommit }: VisionModelFieldProps): ReactElement {
+export function VisionModelField(): ReactElement {
   const styles = useStyles();
-  const { watch } = form;
   const models = useModels();
   const installed = models.data ?? [];
 
-  const visionModel = watch('visionModel');
-  const defaultModel = watch('defaultModel');
+  const visionModel = useSettingsStore((state) => state.visionModel) ?? '';
+  const defaultModel = useSettingsStore((state) => state.defaultModel) ?? '';
+  const setSettings = useSettingsStore((state) => state.setSettings);
   const effectiveModel = visionModel === '' ? defaultModel : visionModel;
 
   const details = useModelDetails(effectiveModel === '' ? null : effectiveModel);
@@ -116,7 +98,7 @@ export function VisionModelField({ form, setAndCommit }: VisionModelFieldProps):
 
   const pullVisionModel = useModelPull(pullTarget ?? RECOMMENDED_VISION_MODEL, {
     onSuccess: (pulled) => {
-      setAndCommit('visionModel', pulled);
+      setSettings({ visionModel: pulled });
     },
   });
 
@@ -134,7 +116,8 @@ export function VisionModelField({ form, setAndCommit }: VisionModelFieldProps):
           value={visionModel}
           disabled={models.isLoading}
           onChange={(_, data) => {
-            setAndCommit('visionModel', data.value);
+            const trimmed = data.value.trim();
+            setSettings({ visionModel: trimmed === '' ? null : trimmed });
           }}
         >
           <option value="">Same as the default model</option>
@@ -147,17 +130,7 @@ export function VisionModelField({ form, setAndCommit }: VisionModelFieldProps):
         </Select>
       </Field>
       {pullTarget === null ? null : (
-        <ModelPullControl
-          modelName={pullTarget}
-          isPulling={pullVisionModel.isPulling}
-          status={pullVisionModel.status}
-          completed={pullVisionModel.completed}
-          total={pullVisionModel.total}
-          fraction={pullVisionModel.fraction}
-          error={pullVisionModel.error}
-          onStart={pullVisionModel.startPull}
-          onCancel={pullVisionModel.cancelPull}
-        />
+        <ModelPullControl modelName={pullTarget} pull={pullVisionModel} />
       )}
     </div>
   );

@@ -4,8 +4,7 @@
  * Order is load-bearing: verbatim/lstlisting/`\verb` are sealed in pass 2's
  * step 1, before anything else runs, so comment-stripping and command
  * handling never parse inside code that only looks like LaTeX. Math is kept
- * verbatim too (the design's one reversible choice — PRESERVE_MATH_AND_CITATIONS
- * in strip.mts), but macro expansion must still reach inside it (`$\alpha =
+ * verbatim too, but macro expansion must still reach inside it (`$\alpha =
  * \dsize$` should expand), so math is sealed separately, after macro
  * expansion and before environment/command handling — see `sealMath`. Both
  * pools restore together in one final `unseal` call.
@@ -159,22 +158,5 @@ export function sealMath(text: string, sealed: SealedRegion[]): string {
   result = result.replace(/\\\[[\s\S]*?\\\]/gu, (whole: string) => sealOne(whole, sealed));
   result = result.replace(/\\\([\s\S]*?\\\)/gu, (whole: string) => sealOne(whole, sealed));
   result = sealDollarMath(result, sealed);
-  return result;
-}
-
-/** Fallback for `PRESERVE_MATH_AND_CITATIONS = false` (strip.mts): math is
- * dropped outright rather than sealed, matching this reader's pre-macro-aware
- * behavior. Kept here since it shares `MATH_ENVIRONMENTS`. */
-export function stripMath(text: string): string {
-  let result = text
-    .replace(/\$\$[\s\S]*?\$\$/gu, '')
-    .replace(/\$[^$]*?\$/gu, '')
-    .replace(/\\\[[\s\S]*?\\\]/gu, '')
-    .replace(/\\\([\s\S]*?\\\)/gu, '');
-  for (const name of MATH_ENVIRONMENTS) {
-    result = result
-      .replace(new RegExp(`\\\\begin\\{${name}\\*?\\}[\\s\\S]*?\\\\end\\{${name}\\*?\\}`, 'gu'), '')
-      .replace(new RegExp(`\\\\begin\\{${name}\\*?\\}[\\s\\S]*$`, 'u'), '');
-  }
   return result;
 }

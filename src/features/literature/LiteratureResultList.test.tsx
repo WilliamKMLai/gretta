@@ -1,9 +1,8 @@
 /** Citation-number tests: each result gets a stable [n], continuous across
  * the verified and collapsed limited-verification groups. */
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement, ReactNode } from 'react';
+import { renderWithProviders } from '../../../tests/renderWithProviders';
 import type { AssessedRecord, CredibilitySignals } from '../../types/literature';
 import { useSettingsStore } from '../settings';
 import { LiteratureResultList } from './LiteratureResultList';
@@ -11,10 +10,6 @@ import { useLiteratureStore } from './literature.store';
 
 const initial = useLiteratureStore.getState();
 const initialSettings = useSettingsStore.getState();
-
-function wrap(children: ReactNode): ReactElement {
-  return <FluentProvider theme={webLightTheme}>{children}</FluentProvider>;
-}
 
 function entry(id: string, signals: CredibilitySignals): AssessedRecord {
   return {
@@ -36,8 +31,6 @@ function entry(id: string, signals: CredibilitySignals): AssessedRecord {
     signals,
     updates: { checked: false, updates: [] },
     relevance: 0.5,
-    stance: null,
-    tier: 'queued',
   };
 }
 
@@ -76,12 +69,11 @@ describe('LiteratureResultList citation numbers', () => {
     useLiteratureStore.setState({
       results: [entry('a', notChecked), entry('b', notChecked)],
       ranking: 'semantic',
-      hiddenCount: 0,
       rankingNote: null,
       sentQueries: [],
     });
 
-    render(wrap(<LiteratureResultList />));
+    renderWithProviders(<LiteratureResultList />);
 
     expect(screen.getByText('[1]')).toBeInTheDocument();
     expect(screen.getByText('[2]')).toBeInTheDocument();
@@ -92,12 +84,11 @@ describe('LiteratureResultList citation numbers', () => {
     useLiteratureStore.setState({
       results: [entry('a', notChecked), entry('b', notChecked), entry('c', limitedSignals)],
       ranking: 'semantic',
-      hiddenCount: 1,
       rankingNote: null,
       sentQueries: [],
     });
 
-    render(wrap(<LiteratureResultList />));
+    renderWithProviders(<LiteratureResultList />);
 
     expect(screen.getByText('[1]')).toBeInTheDocument();
     expect(screen.getByText('[2]')).toBeInTheDocument();
@@ -116,12 +107,11 @@ describe('LiteratureResultList skipped-checks note', () => {
     useLiteratureStore.setState({
       results: [entry('a', notChecked), entry('b', notChecked)],
       ranking: 'semantic',
-      hiddenCount: 0,
       rankingNote: null,
       sentQueries: [],
     });
 
-    render(wrap(<LiteratureResultList />));
+    renderWithProviders(<LiteratureResultList />);
 
     expect(
       screen.getByText('Not checked: retraction/registration · MEDLINE · venue. ', {
@@ -139,12 +129,11 @@ describe('LiteratureResultList skipped-checks note', () => {
       // *every* result, and shouldn't be named.
       results: [entry('a', notChecked), entry('b', withCitations)],
       ranking: 'semantic',
-      hiddenCount: 0,
       rankingNote: null,
       sentQueries: [],
     });
 
-    render(wrap(<LiteratureResultList />));
+    renderWithProviders(<LiteratureResultList />);
 
     expect(
       screen.getByText(/Not checked: retraction\/registration · MEDLINE\./),
@@ -157,12 +146,11 @@ describe('LiteratureResultList skipped-checks note', () => {
     useLiteratureStore.setState({
       results: [entry('a', notChecked), entry('b', withCitations)],
       ranking: 'semantic',
-      hiddenCount: 0,
       rankingNote: null,
       sentQueries: [],
     });
 
-    render(wrap(<LiteratureResultList />));
+    renderWithProviders(<LiteratureResultList />);
 
     expect(screen.getByText('Venue not checked')).toBeInTheDocument();
   });
@@ -173,12 +161,11 @@ describe('LiteratureResultList citation count', () => {
     useLiteratureStore.setState({
       results: [entry('a', withCitations)],
       ranking: 'semantic',
-      hiddenCount: 0,
       rankingNote: null,
       sentQueries: [],
     });
 
-    render(wrap(<LiteratureResultList />));
+    renderWithProviders(<LiteratureResultList />);
 
     // A single match proves it isn't also duplicated in the generic badge
     // row — getByText throws on more than one match.
@@ -191,19 +178,18 @@ describe('LiteratureResultList ranking label', () => {
     useLiteratureStore.setState({
       results: [entry('a', withCitations)],
       ranking: 'semantic',
-      hiddenCount: 0,
       rankingNote: null,
       sentQueries: [],
     });
 
-    const view = render(wrap(<LiteratureResultList />));
+    const view = renderWithProviders(<LiteratureResultList />);
     expect(
       screen.getByText(/weighted by log-scaled citation count \(OpenAlex, when available\)/),
     ).toBeInTheDocument();
     view.unmount();
 
     useSettingsStore.setState({ litCitationImpactWeight: 0 });
-    render(wrap(<LiteratureResultList />));
+    renderWithProviders(<LiteratureResultList />);
     expect(screen.getByText('Ranked against your selection, on this machine.')).toBeInTheDocument();
     expect(screen.queryByText(/log-scaled citation count/)).not.toBeInTheDocument();
   });

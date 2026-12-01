@@ -10,12 +10,21 @@
  * This is derived measurement, not user configuration, which is why it lives
  * in its own store rather than in settings.
  */
+import { z } from 'zod';
+import type { ZodType } from 'zod';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { STORAGE_KEYS, createPersistStorage } from '../../services/storage';
 import { DEFAULT_CHARS_PER_TOKEN, observeRatio } from '../../utils/tokens';
-import { persistedCalibrationSchema } from './calibration.schema';
-import type { PersistedCalibration } from './calibration.schema';
+
+export interface PersistedCalibration {
+  /** Model name → calibrated characters-per-token. */
+  ratios: Record<string, number>;
+}
+
+const persistedCalibrationSchema = z.object({
+  ratios: z.record(z.string(), z.number()),
+}) satisfies ZodType<PersistedCalibration>;
 
 export interface CalibrationState extends PersistedCalibration {
   /** Calibrated ratio for a model, or the conservative default. */

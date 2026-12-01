@@ -43,7 +43,7 @@ const LETTER_ACCENTS: Record<string, Record<string, string>> = {
   r: { a: 'å', A: 'Å' },
 };
 
-function escapeRegExp(text: string): string {
+export function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 

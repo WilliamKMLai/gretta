@@ -17,7 +17,7 @@ import { ensureDocumentBinding, useDocumentBinding } from './useDocumentBinding'
 
 beforeEach(() => {
   setServices({ office: new MockOfficeService({}) });
-  useKnowledgeBaseStore.setState({ boundCollectionIds: [], bindingLoaded: false, progress: {} });
+  useKnowledgeBaseStore.setState({ boundCollectionIds: [], bindingLoaded: false });
 });
 
 describe('ensureDocumentBinding', () => {

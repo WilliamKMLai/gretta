@@ -16,7 +16,7 @@
  */
 import { useCallback } from 'react';
 import { getServices } from '../../app/services';
-import { approveQuery, describeCredibility, queryText } from '../../services/literature';
+import { approveQuery, queryText } from '../../services/literature';
 import type { AssessedRecord } from '../../types/literature';
 import { useSettingsStore } from '../settings';
 import { useLiteratureStore } from './literature.store';
@@ -203,7 +203,7 @@ export function useLiteratureSearch(): UseLiteratureSearch {
 
       const records = mergeRecords(withinRange);
       if (records.length === 0) {
-        deliver([], 'source-order', 0, null, sent, failed);
+        deliver([], 'source-order', null, sent, failed);
         return;
       }
 
@@ -277,12 +277,10 @@ export function useLiteratureSearch(): UseLiteratureSearch {
           signals,
           updates: updates?.get(record.doi ?? '') ?? { checked: false, updates: [] },
           relevance: null,
-          stance: null,
-          tier: 'queued',
         };
       });
 
-      const { ordered, ranking, note, hidden } = await deliverRanked(
+      const { ordered, ranking, note } = await deliverRanked(
         assessed,
         sent,
         failed,
@@ -300,7 +298,6 @@ export function useLiteratureSearch(): UseLiteratureSearch {
       await writeCache(cacheEntryKey, {
         results: ordered,
         ranking,
-        hiddenCount: hidden,
         rankingNote: note,
         sentQueries: sent,
         failedSources: failed,
@@ -360,5 +357,3 @@ export function useLiteratureSearch(): UseLiteratureSearch {
     busy: phase === 'drafting' || phase === 'searching',
   };
 }
-
-export { describeCredibility };

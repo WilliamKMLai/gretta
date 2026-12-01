@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { isSupportedNodeVersion } from './setup.mjs';
+import { isSupportedNodeVersion, parseSetupArgs } from './setup.mjs';
 
 const { afterEach, describe, it } = process.env.VITEST
   ? await import('vitest')
@@ -145,7 +145,7 @@ describe('scripts/install-mac.sh & Install GRETTA.command', () => {
     assert.equal(pkg.scripts['install:mac'], 'bash scripts/install-mac.sh');
   });
 
-  it('validates Node >= 22.13 version helper in setup.mjs', () => {
+  it('validates Node >= 22.13 version helper and --certs-only CLI flag in setup.mjs', () => {
     assert.equal(isSupportedNodeVersion('18.20.4'), false);
     assert.equal(isSupportedNodeVersion('v20.17.0'), false);
     assert.equal(isSupportedNodeVersion('22.12.9'), false);
@@ -153,6 +153,9 @@ describe('scripts/install-mac.sh & Install GRETTA.command', () => {
     assert.equal(isSupportedNodeVersion('v22.14.0'), true);
     assert.equal(isSupportedNodeVersion('v24.1.0'), true);
     assert.equal(isSupportedNodeVersion('invalid'), false);
+    assert.deepEqual(parseSetupArgs([]), { certsOnly: false });
+    assert.deepEqual(parseSetupArgs(['--certs-only']), { certsOnly: true });
+    assert.throws(() => parseSetupArgs(['--bogus']), /Unknown option/u);
   });
 
   it('prints usage for --help, rejects unknown flags, and guards against non-Darwin hosts', () => {
@@ -375,8 +378,10 @@ describe('scripts/install-mac.sh & Install GRETTA.command', () => {
       assert.match(calls, /ollama:pull llama3\.1:8b/u);
       assert.match(calls, /ollama:pull nomic-embed-text/u);
       assert.ok(
-        calls.includes(`node:${portableNode}:${join(fakeRepo, 'scripts', 'setup.mjs')}`),
-        `Expected setup.mjs via portable node in:\n${calls}`,
+        calls.includes(
+          `node:${portableNode}:${join(fakeRepo, 'scripts', 'setup.mjs')} --certs-only`,
+        ),
+        `Expected setup.mjs --certs-only via portable node in:\n${calls}`,
       );
       assert.ok(
         calls.includes(`node:${portableNode}:${join(fakeRepo, 'scripts', 'service.mjs')} install`),

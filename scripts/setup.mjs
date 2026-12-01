@@ -15,7 +15,8 @@
  * succeeds silently teaches nothing, and the person running it is about to have
  * to debug a Word add-in.
  *
- *   node scripts/setup.mjs        # or: pnpm setup
+ *   node scripts/setup.mjs              # full interactive check (or: pnpm setup)
+ *   node scripts/setup.mjs --certs-only # provision/verify HTTPS dev cert only (used by install-mac.sh)
  *
  * It is safe to re-run. Nothing here is destructive.
  */
@@ -26,6 +27,7 @@ import { homedir, platform } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { CERT_VALIDITY_DAYS, certFilePaths, defaultCertDir, loadDevCerts } from './lib/tls.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const isMac = platform() === 'darwin';
@@ -36,7 +38,6 @@ const pinnedPnpm =
     ? pkg.packageManager
     : 'pnpm@11.13.1';
 
-const CERT_DAYS = 365;
 const MIN_CERT_DAYS_REMAINING = 7;
 const MS_PER_DAY = 86_400_000;
 
@@ -53,7 +54,20 @@ export function isSupportedNodeVersion(rawVersion = process.versions.node) {
   return major > MIN_NODE_MAJOR || (major === MIN_NODE_MAJOR && minor >= MIN_NODE_MINOR);
 }
 
-/** Matches `EMBEDDING_HINTS` in `src/features/knowledgebase/embeddingModels.ts`. */
+export function parseSetupArgs(argv = process.argv.slice(2)) {
+  const cleaned = argv.filter((arg) => arg !== '--');
+  let certsOnly = false;
+  for (const arg of cleaned) {
+    if (arg === '--certs-only') {
+      certsOnly = true;
+    } else {
+      throw new Error(`Unknown option "${arg}". Supported options: --certs-only.`);
+    }
+  }
+  return { certsOnly };
+}
+
+/** Matches `EMBEDDING_HINTS` in `src/utils/models.ts`. */
 export const EMBEDDING_MODEL_RE = /embed|bge|minilm|gte|e5|arctic|mxbai|nomic/iu;
 
 const RESET = '\u001b[0m';
@@ -82,8 +96,7 @@ export function getCertDaysRemaining(certPath, nowMs = Date.now()) {
  * untrusted or soon-expiring (<7 days) certificate is caught and renewed.
  */
 export function inspectDevCertificate(devCerts, certDir, nowMs = Date.now()) {
-  const certPath = join(certDir, 'localhost.crt');
-  const keyPath = join(certDir, 'localhost.key');
+  const { certPath, keyPath } = certFilePaths(certDir);
   if (!existsSync(certPath) || !existsSync(keyPath)) {
     return { valid: false, reason: 'missing', daysRemaining: null };
   }
@@ -106,15 +119,6 @@ export function inspectDevCertificate(devCerts, certDir, nowMs = Date.now()) {
   }
 }
 
-async function loadDevCerts() {
-  try {
-    const mod = await import('office-addin-dev-certs');
-    return mod.default ?? mod;
-  } catch {
-    return null;
-  }
-}
-
 /** Runs a command, returning stdout or null. Never throws. */
 function tryRun(command, args) {
   const useCmd = isWindows && command === 'pnpm';
@@ -132,7 +136,71 @@ function run(command) {
   execSync(command, { cwd: repoRoot, stdio: 'inherit' });
 }
 
-async function main() {
+async function ensureDevCertificate({ certDir = defaultCertDir(), ok, warn, fail, hint }) {
+  const devCerts = await loadDevCerts();
+  const initialCert = inspectDevCertificate(devCerts, certDir);
+  if (initialCert.valid) {
+    ok(
+      `Development certificate trusted (${String(Math.floor(initialCert.daysRemaining ?? 0))} days remaining)`,
+    );
+    return;
+  }
+
+  const trustPrompt = isMac
+    ? 'macOS will ask for your password.'
+    : 'your OS may prompt to trust the certificate.';
+  if (initialCert.reason === 'expiring') {
+    warn(
+      `Development certificate is expired or expires in under ${String(MIN_CERT_DAYS_REMAINING)} days. Renewing for ${String(CERT_VALIDITY_DAYS)} days — ${trustPrompt}`,
+    );
+    // Remove expiring certs first so `office-addin-dev-certs install` regenerates them.
+    if (devCerts !== null) {
+      try {
+        await devCerts.uninstallCaCertificate?.(false, false);
+      } catch {
+        // Ignore prior CA removal failures before fresh install.
+      }
+      try {
+        devCerts.deleteCertificateFiles?.(certDir);
+      } catch {
+        // Ignore file removal failures before fresh install.
+      }
+    }
+  } else if (initialCert.reason === 'untrusted') {
+    warn(
+      `Development certificate exists on disk but is not trusted by the OS. Installing trust — ${trustPrompt}`,
+    );
+  } else {
+    warn(`No development certificate found. Creating one — ${trustPrompt}`);
+  }
+
+  try {
+    run(`pnpm exec office-addin-dev-certs install --days ${String(CERT_VALIDITY_DAYS)}`);
+  } catch {
+    // Falls through to `inspectDevCertificate` below, which checks real OS trust + expiry.
+  }
+
+  const afterCert = inspectDevCertificate(await loadDevCerts(), certDir);
+  if (afterCert.valid) {
+    ok(
+      `Certificate installed and trusted (${String(Math.floor(afterCert.daysRemaining ?? CERT_VALIDITY_DAYS))} days remaining)`,
+    );
+  } else {
+    fail('Certificate installation did not produce a trusted certificate.');
+    hint('Run this in Terminal: pnpm certs:install — to see the full error.');
+    hint('It needs administrator rights to trust the certificate authority.');
+  }
+}
+
+async function main(argv = process.argv.slice(2)) {
+  let parsed;
+  try {
+    parsed = parseSetupArgs(argv);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+
   let failures = 0;
 
   const ok = (message) => {
@@ -152,6 +220,20 @@ async function main() {
     console.log(`    ${DIM}${message}${RESET}`);
   };
 
+  const grettaBinDir = join(homedir(), '.gretta', 'bin');
+  if (!isWindows && existsSync(grettaBinDir)) {
+    const currentPath = process.env.PATH ?? '';
+    if (!currentPath.split(delimiter).includes(grettaBinDir)) {
+      process.env.PATH = `${grettaBinDir}${delimiter}${currentPath}`;
+    }
+  }
+
+  if (parsed.certsOnly) {
+    await ensureDevCertificate({ ok, warn, fail, hint });
+    if (failures > 0) process.exitCode = 1;
+    return;
+  }
+
   console.log(`\n${BOLD}GRETTA setup${RESET}`);
   console.log(`${DIM}Local-first writing assistance for Word. Nothing here contacts the internet`);
   console.log(`except your package manager.${RESET}`);
@@ -166,13 +248,6 @@ async function main() {
     hint('Install Node from https://nodejs.org, or on macOS run: ./scripts/install-mac.sh');
   }
 
-  const grettaBinDir = join(homedir(), '.gretta', 'bin');
-  if (!isWindows && existsSync(grettaBinDir)) {
-    const currentPath = process.env.PATH ?? '';
-    if (!currentPath.split(delimiter).includes(grettaBinDir)) {
-      process.env.PATH = `${grettaBinDir}${delimiter}${currentPath}`;
-    }
-  }
   if (isMac) {
     for (const ollamaResources of [
       '/Applications/Ollama.app/Contents/Resources',
@@ -227,59 +302,7 @@ async function main() {
 
   step('4. HTTPS certificate');
   // Office requires the task pane over HTTPS, even in development.
-  const certDir = join(homedir(), '.office-addin-dev-certs');
-  const devCerts = await loadDevCerts();
-  const initialCert = inspectDevCertificate(devCerts, certDir);
-  if (initialCert.valid) {
-    ok(
-      `Development certificate trusted (${String(Math.floor(initialCert.daysRemaining ?? 0))} days remaining)`,
-    );
-  } else {
-    const trustPrompt = isMac
-      ? 'macOS will ask for your password.'
-      : 'your OS may prompt to trust the certificate.';
-    if (initialCert.reason === 'expiring') {
-      warn(
-        `Development certificate is expired or expires in under ${String(MIN_CERT_DAYS_REMAINING)} days. Renewing for ${String(CERT_DAYS)} days — ${trustPrompt}`,
-      );
-      // Remove expiring certs first so `office-addin-dev-certs install` regenerates them.
-      if (devCerts !== null) {
-        try {
-          await devCerts.uninstallCaCertificate?.(false, false);
-        } catch {
-          // Ignore prior CA removal failures before fresh install.
-        }
-        try {
-          devCerts.deleteCertificateFiles?.(certDir);
-        } catch {
-          // Ignore file removal failures before fresh install.
-        }
-      }
-    } else if (initialCert.reason === 'untrusted') {
-      warn(
-        `Development certificate exists on disk but is not trusted by the OS. Installing trust — ${trustPrompt}`,
-      );
-    } else {
-      warn(`No development certificate found. Creating one — ${trustPrompt}`);
-    }
-
-    try {
-      run(`pnpm exec office-addin-dev-certs install --days ${String(CERT_DAYS)}`);
-    } catch {
-      // Falls through to `inspectDevCertificate` below, which checks real OS trust + expiry.
-    }
-
-    const afterCert = inspectDevCertificate(await loadDevCerts(), certDir);
-    if (afterCert.valid) {
-      ok(
-        `Certificate installed and trusted (${String(Math.floor(afterCert.daysRemaining ?? CERT_DAYS))} days remaining)`,
-      );
-    } else {
-      fail('Certificate installation did not produce a trusted certificate.');
-      hint('Run this in Terminal: pnpm certs:install — to see the full error.');
-      hint('It needs administrator rights to trust the certificate authority.');
-    }
-  }
+  await ensureDevCertificate({ ok, warn, fail, hint });
 
   step('5. Ollama');
   const ollamaVersion = tryRun('ollama', ['--version']);
@@ -328,19 +351,17 @@ async function main() {
 
   console.log(`\n${BOLD}${failures === 0 ? 'Ready.' : 'Setup incomplete.'}${RESET}`);
   if (failures === 0) {
-    if (process.env.GRETTA_FROM_INSTALLER !== '1') {
-      console.log(`\nNext: run this in Terminal: ${BOLD}pnpm start${RESET}`);
-      console.log(
-        `${DIM}Then open Word, restart it once when prompted, go to the Home tab, and find GRETTA under Add-ins.${RESET}`,
-      );
-      console.log(
-        `\n${DIM}Optional — start GRETTA automatically whenever Microsoft Word opens (zero Node servers running while Word is closed):${RESET}`,
-      );
-      console.log(`  ${BOLD}pnpm service:install${RESET}`);
-      console.log(
-        `${DIM}  (Only using Word on the web without desktop Word installed? Run ${RESET}${BOLD}pnpm service:install --always-on${RESET}${DIM} instead.)${RESET}\n`,
-      );
-    }
+    console.log(`\nNext: run this in Terminal: ${BOLD}pnpm start${RESET}`);
+    console.log(
+      `${DIM}Then open Word, restart it once when prompted, go to the Home tab, and find GRETTA under Add-ins.${RESET}`,
+    );
+    console.log(
+      `\n${DIM}Optional — start GRETTA automatically whenever Microsoft Word opens (zero Node servers running while Word is closed):${RESET}`,
+    );
+    console.log(`  ${BOLD}pnpm service:install${RESET}`);
+    console.log(
+      `${DIM}  (Only using Word on the web without desktop Word installed? Run ${RESET}${BOLD}pnpm service:install --always-on${RESET}${DIM} instead.)${RESET}\n`,
+    );
   } else {
     const noun = failures === 1 ? 'thing above needs' : 'things above need';
     console.log(

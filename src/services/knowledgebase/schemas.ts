@@ -72,17 +72,26 @@ const CollectionSchema = z.object({
 
 const CollectionsSchema = z.object({ collections: z.array(CollectionSchema) });
 
-const ChunkSchema = z.object({
-  collectionId: z.string(),
-  source: z.string(),
-  locator: z.object({
-    page: z.number().nullable(),
-    paragraph: z.number().nullable(),
-  }),
-  text: z.string(),
-  score: z.number(),
-  figure: z.object({ id: z.string(), caption: z.string(), described: z.boolean() }).optional(),
-});
+export const ChunkSchema = z
+  .object({
+    collectionId: z.string(),
+    source: z.string(),
+    locator: z.object({
+      page: z.number().nullable(),
+      paragraph: z.number().nullable(),
+    }),
+    text: z.string(),
+    score: z.number(),
+    figure: z.object({ id: z.string(), caption: z.string(), described: z.boolean() }).optional(),
+  })
+  .transform((chunk): RetrievedChunk => ({
+    collectionId: chunk.collectionId,
+    source: chunk.source,
+    locator: chunk.locator,
+    text: chunk.text,
+    score: chunk.score,
+    ...(chunk.figure !== undefined ? { figure: chunk.figure } : {}),
+  }));
 
 const QuerySchema = z.object({ chunks: z.array(ChunkSchema) });
 

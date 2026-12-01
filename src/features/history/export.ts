@@ -6,15 +6,8 @@
  * without its provenance is what makes RAG output hard to trust later.
  */
 import type { GenerationRecord } from '../../types/domain';
+import { formatChunkCitation } from '../../utils/citations';
 import { isTruncated } from './contextExcerpt';
-
-function citation(chunk: NonNullable<GenerationRecord['sources']>[number]): string {
-  if (chunk.locator.page !== null) return `${chunk.source}, p. ${String(chunk.locator.page)}`;
-  if (chunk.locator.paragraph !== null) {
-    return `${chunk.source}, ¶${String(chunk.locator.paragraph)}`;
-  }
-  return chunk.source;
-}
 
 export function recordToMarkdown(record: GenerationRecord): string {
   const heading = record.templateName ?? 'Generation';
@@ -56,7 +49,7 @@ export function recordToMarkdown(record: GenerationRecord): string {
   if (record.sources !== undefined && record.sources.length > 0) {
     lines.push('## Sources', '');
     record.sources.forEach((chunk, index) => {
-      lines.push(`${String(index + 1)}. ${citation(chunk)}`);
+      lines.push(`${String(index + 1)}. ${formatChunkCitation(chunk)}`);
     });
     lines.push('');
   }

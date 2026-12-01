@@ -1,6 +1,7 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
+import { createTestQueryClient } from '../../tests/renderWithProviders';
 import { initServices, setServices } from '../app/services';
 import type { HostInfo } from '../services/office';
 import type { OllamaClient, OllamaModel } from '../services/ollama';
@@ -42,7 +43,7 @@ const stubClient = (overrides: Partial<OllamaClient> = {}): OllamaClient => ({
 // Built inline (not app/queryClient): hooks stay decoupled from app wiring, and tests
 // want retry:false so failures surface immediately.
 function makeWrapper(): ({ children }: { children: ReactNode }) => ReactElement {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = createTestQueryClient();
   return ({ children }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );

@@ -35,8 +35,6 @@ function makeEntry(abstractLength = 280): AssessedRecord {
     },
     updates: { checked: true, updates: [] },
     relevance: 0.9,
-    stance: null,
-    tier: 'queued',
   };
 }
 

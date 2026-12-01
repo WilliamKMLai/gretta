@@ -32,27 +32,15 @@ import { useModelPull } from '../../../hooks/useModelPull';
 import { ollamaKeys, useModels } from '../../../hooks/useOllamaQueries';
 import type { HostInfo } from '../../../services/office';
 import { describeOllamaError } from '../../../types/errors';
-import type { UseSettingsFormResult } from '../useSettingsForm';
+import {
+  RECOMMENDED_CHAT_MODEL,
+  RECOMMENDED_CHAT_MODEL_SIZE,
+  looksLikeEmbeddingModel,
+} from '../../../utils/models';
+import { urlFieldSchema } from '../settings.schema';
+import { useSettingsStore } from '../settings.store';
+import { useBufferedInput } from '../useBufferedInput';
 import { VisionModelField } from './VisionModelField';
-
-const RECOMMENDED_CHAT_MODEL = 'llama3.1:8b';
-const RECOMMENDED_CHAT_MODEL_SIZE = '~4.7 GB';
-
-const EMBEDDING_HINTS = [
-  'embed',
-  'bge',
-  'gte-',
-  'e5-',
-  'minilm',
-  'nomic',
-  'mxbai',
-  'snowflake-arctic',
-] as const;
-
-function looksLikeEmbeddingModel(name: string): boolean {
-  const lower = name.toLowerCase();
-  return EMBEDDING_HINTS.some((hint) => lower.includes(hint));
-}
 
 type TestState =
   | { status: 'idle' }
@@ -65,38 +53,38 @@ const useStyles = makeStyles({
   testRow: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS },
 });
 
-export interface ConnectionSectionProps extends UseSettingsFormResult {
+export interface ConnectionSectionProps {
   platform: HostInfo['platform'];
 }
 
-export function ConnectionSection({
-  form,
-  commit,
-  setAndCommit,
-  platform,
-}: ConnectionSectionProps): ReactElement {
+export function ConnectionSection({ platform }: ConnectionSectionProps): ReactElement {
   const styles = useStyles();
   const queryClient = useQueryClient();
   const models = useModels();
   const [test, setTest] = useState<TestState>({ status: 'idle' });
 
-  const {
-    formState: { errors },
-    getValues,
-    setValue,
-    watch,
-  } = form;
+  const ollamaUrl = useSettingsStore((state) => state.ollamaUrl);
+  const selectedModel = useSettingsStore((state) => state.defaultModel) ?? '';
+  const setSettings = useSettingsStore((state) => state.setSettings);
 
-  const selectedModel = watch('defaultModel');
+  const urlInput = useBufferedInput({
+    storeValue: ollamaUrl,
+    schema: urlFieldSchema,
+    onCommit: (nextUrl) => {
+      setSettings({ ollamaUrl: nextUrl });
+    },
+  });
+
   const installed = models.data ?? [];
   const hasChatModels = installed.some((model) => !looksLikeEmbeddingModel(model.name));
   // A model that was pulled away still shows, so the setting never looks empty.
   const missingSelection = selectedModel !== '' && !installed.some((m) => m.name === selectedModel);
   const pullChatModel = useModelPull(RECOMMENDED_CHAT_MODEL, {
     onSuccess: (pulled) => {
-      setAndCommit('defaultModel', pulled);
+      setSettings({ defaultModel: pulled });
     },
   });
+
   const runTest = async (): Promise<void> => {
     setTest({ status: 'testing' });
     try {
@@ -109,7 +97,7 @@ export function ConnectionSection({
       await queryClient.invalidateQueries({ queryKey: ollamaKeys.models });
     } catch (error) {
       const guidance = describeOllamaError(error, {
-        url: getValues('ollamaUrl'),
+        url: urlInput.value,
         isMac: platform === 'Mac',
       });
       setTest({ status: 'failed', title: guidance.title, body: guidance.body });
@@ -122,20 +110,14 @@ export function ConnectionSection({
       <Field
         label="Ollama server URL"
         required
-        validationMessage={errors.ollamaUrl?.message ?? null}
+        validationMessage={urlInput.error}
         hint="Word on Mac blocks plain HTTP — run `pnpm proxy` and use https://localhost:11435."
       >
         <Input
-          value={watch('ollamaUrl')}
-          onChange={(_, data) => {
-            setValue('ollamaUrl', data.value, { shouldValidate: true });
-          }}
-          onBlur={() => {
-            commit('ollamaUrl');
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') commit('ollamaUrl');
-          }}
+          value={urlInput.value}
+          onChange={urlInput.onChange}
+          onBlur={urlInput.onBlur}
+          onKeyDown={urlInput.onKeyDown}
         />
       </Field>
 
@@ -151,7 +133,7 @@ export function ConnectionSection({
           value={selectedModel}
           disabled={models.isLoading}
           onChange={(_, data) => {
-            setAndCommit('defaultModel', data.value);
+            setSettings({ defaultModel: data.value === '' ? null : data.value });
           }}
         >
           <option value="">
@@ -171,24 +153,17 @@ export function ConnectionSection({
         <ModelPullControl
           modelName={RECOMMENDED_CHAT_MODEL}
           sizeHint={RECOMMENDED_CHAT_MODEL_SIZE}
-          isPulling={pullChatModel.isPulling}
-          status={pullChatModel.status}
-          completed={pullChatModel.completed}
-          total={pullChatModel.total}
-          fraction={pullChatModel.fraction}
-          error={pullChatModel.error}
-          onStart={pullChatModel.startPull}
-          onCancel={pullChatModel.cancelPull}
+          pull={pullChatModel}
         />
       ) : null}
 
-      <VisionModelField form={form} setAndCommit={setAndCommit} />
+      <VisionModelField />
 
       <div className={styles.testRow}>
         <Button
           appearance="secondary"
           icon={test.status === 'testing' ? <Spinner size="tiny" /> : <PlugConnectedRegular />}
-          disabled={test.status === 'testing' || errors.ollamaUrl !== undefined}
+          disabled={test.status === 'testing' || urlInput.error !== null}
           onClick={() => {
             void runTest();
           }}

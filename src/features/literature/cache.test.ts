@@ -10,7 +10,6 @@ import {
   enabledSourceKeys,
   hashPassage,
   listEntries,
-  readCache,
   writeCache,
 } from './cache';
 import type { CacheEntry } from './cache';
@@ -39,8 +38,6 @@ function record(id: string): AssessedRecord {
     signals: { openAlex: null, pubmed: null, crossref: null },
     updates: { checked: false, updates: [] },
     relevance: 0.5,
-    stance: null,
-    tier: 'queued',
   };
 }
 
@@ -51,7 +48,6 @@ function entryPayload(
   return {
     results: [record(id)],
     ranking: 'semantic',
-    hiddenCount: 0,
     rankingNote: null,
     sentQueries: [{ source: 'PubMed', query: 'q' }],
     failedSources: [],
@@ -110,21 +106,12 @@ describe('enabledSourceKeys', () => {
   });
 });
 
-describe('readCache / writeCache', () => {
-  it('is a miss before anything is written', async () => {
-    await expect(readCache(cacheKey('cats', ['pubmed'], null, 50))).resolves.toBeNull();
+describe('writeCache / listEntries', () => {
+  it('is empty when nothing is cached', async () => {
+    await expect(listEntries()).resolves.toEqual([]);
   });
 
-  it('round-trips a written entry', async () => {
-    const key = cacheKey('cats', ['pubmed'], null, 50);
-    await writeCache(key, entryPayload('a'));
-    const entry = await readCache(key);
-    expect(entry?.results[0]?.record.id).toBe('a');
-    expect(entry?.ranking).toBe('semantic');
-    expect(entry?.sentQueries).toEqual([{ source: 'PubMed', query: 'q' }]);
-  });
-
-  it('round-trips biorxiv and medrxiv discoveredVia values', async () => {
+  it('round-trips a written entry, including biorxiv and medrxiv discoveredVia values', async () => {
     const key = cacheKey('preprints', ['biorxiv', 'medrxiv'], null, 20);
     const bio = record('bio-1');
     const med = record('med-1');
@@ -132,130 +119,47 @@ describe('readCache / writeCache', () => {
     med.record.discoveredVia = 'medrxiv';
 
     await writeCache(key, entryPayload('bio-1', { results: [bio, med] }));
-    const entry = await readCache(key);
+    const [entry] = await listEntries();
 
+    expect(entry?.ranking).toBe('semantic');
+    expect(entry?.sentQueries).toEqual([{ source: 'PubMed', query: 'q' }]);
     expect(entry?.results.map((item) => item.record.discoveredVia)).toEqual(['biorxiv', 'medrxiv']);
-  });
-
-  it('running the same search twice would hit the second time', async () => {
-    const key = cacheKey('cats', ['pubmed'], null, 50);
-    expect(await readCache(key)).toBeNull();
-    await writeCache(key, entryPayload('a'));
-    expect(await readCache(key)).not.toBeNull();
-  });
-
-  it('a miss on any of query/sources/fromYear/resultsPerSource', async () => {
-    await writeCache(cacheKey('cats', ['pubmed'], null, 50), entryPayload('a'));
-    expect(await readCache(cacheKey('dogs', ['pubmed'], null, 50))).toBeNull();
-    expect(await readCache(cacheKey('cats', ['openalex'], null, 50))).toBeNull();
-    expect(await readCache(cacheKey('cats', ['pubmed'], 2020, 50))).toBeNull();
-    expect(await readCache(cacheKey('cats', ['pubmed'], null, 20))).toBeNull();
   });
 
   it('replaces an existing entry for the same key rather than duplicating it', async () => {
     const key = cacheKey('cats', ['pubmed'], null, 50);
     await writeCache(key, entryPayload('a'));
     await writeCache(key, entryPayload('b'));
-    const entry = await readCache(key);
-    expect(entry?.results).toHaveLength(1);
-    expect(entry?.results[0]?.record.id).toBe('b');
+    const entries = await listEntries();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.results[0]?.record.id).toBe('b');
   });
 
-  it('an entry within the 24h TTL is a hit; one past it is a miss and is removed', async () => {
+  it('lists cached searches newest-first and evicts the oldest entry past 20 entries', async () => {
     vi.useFakeTimers();
     try {
-      const key = cacheKey('cats', ['pubmed'], null, 50);
-      await writeCache(key, entryPayload('a'));
-
-      vi.advanceTimersByTime(23 * 60 * 60 * 1000);
-      expect(await readCache(key)).not.toBeNull();
-
-      vi.advanceTimersByTime(2 * 60 * 60 * 1000);
-      expect(await readCache(key)).toBeNull();
-
-      // Dropped from storage on the way out, not just treated as a miss.
-      const raw = window.localStorage.getItem(STORAGE_KEYS.literatureCache) ?? '';
-      const stored = JSON.parse(raw) as { data: { entries: unknown[] } };
-      expect(stored.data.entries).toHaveLength(0);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('evicts the oldest entry once the 21st distinct search is cached', async () => {
-    vi.useFakeTimers();
-    try {
-      for (let i = 0; i < 20; i += 1) {
+      for (let i = 0; i < 21; i += 1) {
         await writeCache(
-          cacheKey(`q${String(i)}`, ['pubmed'], null, 50),
-          entryPayload(`e${String(i)}`),
+          cacheKey(`q${String(i)}`, ['pubmed'], i === 20 ? 2020 : null, 50),
+          entryPayload(`e${String(i)}`, {
+            query: `q${String(i)}`,
+            fromYear: i === 20 ? 2020 : null,
+          }),
         );
         vi.advanceTimersByTime(1000);
       }
-      expect(await readCache(cacheKey('q0', ['pubmed'], null, 50))).not.toBeNull();
-
-      await writeCache(cacheKey('q20', ['pubmed'], null, 50), entryPayload('e20'));
-
-      expect(await readCache(cacheKey('q0', ['pubmed'], null, 50))).toBeNull();
-      expect(await readCache(cacheKey('q1', ['pubmed'], null, 50))).not.toBeNull();
-      expect(await readCache(cacheKey('q20', ['pubmed'], null, 50))).not.toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('a hand-corrupted payload yields a miss rather than a crash', async () => {
-    window.localStorage.setItem(
-      STORAGE_KEYS.literatureCache,
-      JSON.stringify({ version: 1, data: { entries: [{ nonsense: true }] } }),
-    );
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(readCache(cacheKey('cats', ['pubmed'], null, 50))).resolves.toBeNull();
-    warnSpy.mockRestore();
-  });
-
-  it('completely malformed JSON yields a miss rather than a crash', async () => {
-    window.localStorage.setItem(STORAGE_KEYS.literatureCache, 'not json{');
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(readCache(cacheKey('cats', ['pubmed'], null, 50))).resolves.toBeNull();
-    warnSpy.mockRestore();
-  });
-});
-
-describe('listEntries', () => {
-  it('is empty when nothing is cached', async () => {
-    await expect(listEntries()).resolves.toEqual([]);
-  });
-
-  it('lists cached searches newest-first, with the fields a "recent searches" UI needs', async () => {
-    vi.useFakeTimers();
-    try {
-      await writeCache(
-        cacheKey('cats', ['pubmed'], null, 50),
-        entryPayload('a', { query: 'cats', sources: ['pubmed'], fromYear: null }),
-      );
-      vi.advanceTimersByTime(1000);
-      await writeCache(
-        cacheKey('dogs', ['pubmed', 'openalex'], 2020, 20),
-        entryPayload('b', {
-          query: 'dogs',
-          sources: ['pubmed', 'openalex'],
-          fromYear: 2020,
-          resultsPerSource: 20,
-        }),
-      );
 
       const entries = await listEntries();
-      expect(entries.map((entry) => entry.query)).toEqual(['dogs', 'cats']);
-      expect(entries[0]?.sources).toEqual(['pubmed', 'openalex']);
+      expect(entries).toHaveLength(20);
+      expect(entries[0]?.query).toBe('q20');
       expect(entries[0]?.fromYear).toBe(2020);
-      expect(entries[0]?.resultsPerSource).toBe(20);
+      expect(entries.some((entry) => entry.query === 'q0')).toBe(false);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('prunes expired entries rather than listing them', async () => {
+  it('prunes expired entries from storage rather than listing them', async () => {
     vi.useFakeTimers();
     try {
       await writeCache(cacheKey('cats', ['pubmed'], null, 50), entryPayload('a'));
@@ -268,13 +172,38 @@ describe('listEntries', () => {
       const entries = await listEntries();
       expect(entries.map((entry) => entry.query)).toEqual(['dogs']);
 
-      // Pruned from storage, not just filtered on the way out.
       const raw = window.localStorage.getItem(STORAGE_KEYS.literatureCache) ?? '';
       const stored = JSON.parse(raw) as { data: { entries: { query: string }[] } };
       expect(stored.data.entries.map((entry) => entry.query)).toEqual(['dogs']);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('strips retired fields (hiddenCount, stance, tier) cleanly and degrades corrupt JSON to empty', async () => {
+    const key = cacheKey('cats', ['pubmed'], null, 50);
+    await writeCache(key, entryPayload('a'));
+    const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEYS.literatureCache) ?? '') as {
+      version: number;
+      data: { entries: Record<string, unknown>[] };
+    };
+    const first = raw.data.entries[0] ?? {};
+    first.hiddenCount = 2;
+    const firstResults = first.results as Record<string, unknown>[];
+    if (firstResults[0] !== undefined) {
+      firstResults[0].stance = null;
+      firstResults[0].tier = 'queued';
+    }
+    window.localStorage.setItem(STORAGE_KEYS.literatureCache, JSON.stringify(raw));
+
+    const loaded = await listEntries();
+    expect(loaded).toHaveLength(1);
+    expect('hiddenCount' in (loaded[0] ?? {})).toBe(false);
+
+    window.localStorage.setItem(STORAGE_KEYS.literatureCache, 'not json{');
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await expect(listEntries()).resolves.toEqual([]);
+    warnSpy.mockRestore();
   });
 });
 
@@ -287,6 +216,6 @@ describe('clearCache', () => {
     await clearCache();
 
     expect(window.localStorage.getItem(STORAGE_KEYS.literatureCache)).toBeNull();
-    expect(await readCache(key)).toBeNull();
+    await expect(listEntries()).resolves.toEqual([]);
   });
 });

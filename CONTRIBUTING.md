@@ -3,29 +3,32 @@
 ## Setup
 
 ```bash
-pnpm install
-pnpm certs:install   # one-time: create + trust the localhost dev certificate
-pnpm dev             # serves https://localhost:3000
+pnpm setup     # checks Node >= 22.13, enables pnpm, installs deps, trusts HTTPS cert, checks Ollama
+pnpm start     # sideloads manifest + runs Vite (:3000), Mac proxy (:11435), and KB companion (:11436)
 ```
 
-Then sideload `manifest/manifest.xml` into Word — see
-[docs/SIDELOADING.md](docs/SIDELOADING.md) for platform-specific steps. `pnpm dev:web` runs
-the UI in a browser with Office mocked, if you don't need Word itself for the change you're
-making.
+Restart Word once after first sideloading — see [docs/SIDELOADING.md](docs/SIDELOADING.md)
+for platform details, Word on the web, and background watcher setup (`pnpm service:install`).
+`pnpm dev:web` runs the UI in a browser with Office mocked (`http://localhost:3000/taskpane.html`),
+if you don't need Word itself for the change you're making.
 
 ## The quality gate
 
 ```bash
-pnpm check   # typecheck · lint · format · test · build
+pnpm check            # typecheck · lint · format:check · test · build
+pnpm test:kb-sqlite   # native SQLite store + migration tests (single-process Node)
+pnpm test:e2e         # Playwright browser smoke tests
 ```
 
-This must pass before a change merges. CI runs a lighter gate on every PR — typecheck and
-the unit/component tests only, not lint/format/build — so `pnpm check` locally is what
-actually catches everything before review (see `.github/workflows/ci.yml` for why). It's
-also necessary but not sufficient: a change that touches generation, the knowledge base,
-history, or literature search should also be run live in Word. Green tests have missed real
-defects here before (context-window truncation, stream timeouts, a history pane showing the
-wrong record) that were obvious within minutes of actual use.
+All checks must pass before a change merges. GitHub Actions CI (`.github/workflows/ci.yml`)
+runs `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm test:kb-sqlite`,
+`pnpm smoke:boot` (production bundle build + jsdom boot check + bundle budget), and
+`pnpm validate:manifest` on every push and pull request.
+
+Automated checks are necessary but not sufficient: any change touching generation, the
+knowledge base, figure handling, history, or literature search should also be verified live
+in Word. Green tests have missed real defects here before (context-window truncation, stream
+timeouts, or WKWebView differences) that are obvious within minutes of actual use.
 
 ## Architectural changes get an ADR first
 
@@ -40,7 +43,7 @@ the way it does without having to ask.
 - TypeScript strict mode throughout; no `any` without a comment saying why.
 - No dead TODOs — if something is deliberately incomplete, say so in the relevant ADR or
   [ROADMAP.md](ROADMAP.md) instead of leaving a marker in code.
-- Prettier/ESLint formatting is enforced by `pnpm check`; run `pnpm format` before committing.
+- Prettier/ESLint formatting is enforced by `pnpm check` and CI; run `pnpm format` before committing.
 
 ## Reporting issues
 

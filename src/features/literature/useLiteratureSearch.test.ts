@@ -129,8 +129,6 @@ const staleEntry: AssessedRecord = {
   signals: { openAlex: null, pubmed: null, crossref: null },
   updates: { checked: false, updates: [] },
   relevance: 0.5,
-  stance: null,
-  tier: 'queued',
 };
 
 const initialSettings = useSettingsStore.getState();
@@ -169,7 +167,6 @@ describe('useLiteratureSearch().search', () => {
     await writeCache(cacheKey('boltzgen', ['pubmed'], null, 20), {
       results: [staleEntry],
       ranking: 'semantic',
-      hiddenCount: 0,
       rankingNote: null,
       sentQueries: [{ source: 'PubMed', query: 'boltzgen' }],
       query: 'boltzgen',
