@@ -40,6 +40,12 @@ const useStyles = makeStyles({
     gap: tokens.spacingHorizontalXS,
     minWidth: 0,
   },
+  currentValue: {
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    minWidth: 0,
+  },
   dropdown: { minWidth: 0, flexGrow: 1 },
   optionContent: {
     display: 'flex',
@@ -100,6 +106,13 @@ export function PromptPicker(): ReactElement {
     <div className={styles.root}>
       <Dropdown
         className={styles.dropdown}
+        button={{
+          children: (
+            <span className={styles.currentValue} title={value}>
+              {value}
+            </span>
+          ),
+        }}
         aria-label="Prompt template"
         value={value}
         selectedOptions={[selected?.id ?? FREE_PROMPT]}

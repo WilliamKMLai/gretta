@@ -38,7 +38,7 @@ Options:
   -h, --help         Display this help message and exit
 
 What this script does:
-  1. Verifies Node.js >= 22.13 (or downloads & SHA-256-verifies portable Node into ~/.gretta/node)
+  1. Verifies Node.js >= 22.14 (or downloads & SHA-256-verifies portable Node into ~/.gretta/node)
   2. Enables pnpm via Corepack in ~/.gretta/bin (zero sudo) and installs dependencies
   3. Installs & starts Ollama (via Homebrew or https://ollama.com/download/Ollama-darwin.zip)
   4. Offers starter local models: llama3.1:8b (~4.7 GB) and nomic-embed-text (~274 MB)
@@ -237,8 +237,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
   info "Running in --dry-run mode (no files or services will be modified)."
 fi
 
-# ── 1. Node.js >= 22.13 ──────────────────────────────────────────────────────
-step "1. Node.js runtime (>= 22.13)"
+# ── 1. Node.js >= 22.14 ──────────────────────────────────────────────────────
+step "1. Node.js runtime (>= 22.14)"
 
 node_meets_minimum() {
   local candidate="$1"
@@ -259,7 +259,7 @@ node_meets_minimum() {
       return 1
       ;;
   esac
-  if [ "$major" -gt 22 ] || { [ "$major" -eq 22 ] && [ "$minor" -ge 13 ]; }; then
+  if [ "$major" -gt 22 ] || { [ "$major" -eq 22 ] && [ "$minor" -ge 14 ]; }; then
     return 0
   fi
   return 1
@@ -312,11 +312,11 @@ else
   esac
 
   if [ "$DRY_RUN" -eq 1 ]; then
-    dry "No Node >= 22.13 found; would fetch ${NODE_DIST_URL}/SHASUMS256.txt over TLS 1.2+"
+    dry "No Node >= 22.14 found; would fetch ${NODE_DIST_URL}/SHASUMS256.txt over TLS 1.2+"
     dry "Would download matching node-v22.*-${NODE_PLATFORM}.tar.gz, verify SHA-256 via 'shasum -a 256', and extract into ${PORTABLE_NODE_DIR}"
     NODE_BIN="${PORTABLE_NODE_DIR}/bin/node"
   else
-    info "Node.js >= 22.13 not found — bootstrapping portable Node v22 (${NODE_PLATFORM}) into ${PORTABLE_NODE_DIR}..."
+    info "Node.js >= 22.14 not found — bootstrapping portable Node v22 (${NODE_PLATFORM}) into ${PORTABLE_NODE_DIR}..."
     TMP_NODE_DIR="$(make_temp_dir "gretta-node")"
     SHASUMS_FILE="${TMP_NODE_DIR}/SHASUMS256.txt"
 

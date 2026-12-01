@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/gretta-banner.png" alt="GRETTA — Generative Research Engine for Technical Text Authoring. Local-first AI assistance for scientific and technical writing: scientific writing, local knowledge base (RAG), literature search, evidence-aware citations, runs with Ollama, private by design." width="100%">
+  <img src="docs/assets/gretta-banner.svg" alt="GRETTA — Generative Research Engine for Technical Text Authoring. Local-first AI assistance for scientific and technical writing: scientific writing, local knowledge base (RAG), literature search, evidence-aware citations, runs with Ollama, private by design." width="100%">
 </p>
 
 # GRETTA
@@ -9,6 +9,8 @@
 GRETTA is a Microsoft Word task-pane add-in powered by a local [Ollama](https://ollama.com) daemon for scientific and technical authoring — drafting, rewriting, proofreading, figure analysis, scholarly literature discovery, and cited retrieval over your own library of papers and notes. Built with TypeScript (strict), React 19, Fluent UI v9, and Office.js, it runs across **Word for Windows, Word for Mac, and Word on the web** from a single codebase.
 
 > **Local by default.** Your documents, your index, and your embeddings stay on your machine, and generation never uses the network. Literature search is the one exception: it is off until you turn on a source, it reaches only that source's public API, and it sends only a search query you have seen and approved. Your document text is never transmitted.
+
+[Quickstart](#quickstart) · [What it does](#what-it-does) · [Documentation](#documentation)
 
 ## What it does
 
@@ -35,7 +37,7 @@ Double-click **`Install GRETTA.command`** in Finder, or run:
 
 Sets up a local Node 22 runtime and `pnpm` if missing (no `sudo`), installs and starts Ollama with optional starter models (`llama3.1:8b`, `nomic-embed-text`), trusts a 365-day localhost HTTPS certificate, sideloads `manifest/manifest.xml`, installs the background Word watcher, and opens Word.
 
-**Windows — or any machine with Node.js ≥ 22.13 and Ollama:**
+**Windows — or any machine with Node.js ≥ 22.14 and Ollama:**
 
 ```bash
 node scripts/setup.mjs       # enables pnpm, installs deps, trusts HTTPS cert, checks Ollama

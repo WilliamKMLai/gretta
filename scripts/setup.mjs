@@ -42,9 +42,9 @@ const MIN_CERT_DAYS_REMAINING = 7;
 const MS_PER_DAY = 86_400_000;
 
 export const MIN_NODE_MAJOR = 22;
-export const MIN_NODE_MINOR = 13;
+export const MIN_NODE_MINOR = 14;
 
-/** Returns `true` when a Node version string (`22.14.0` or `v22.14.0`) meets `>= 22.13`. */
+/** Returns `true` when a Node version string (`22.14.0` or `v22.14.0`) meets `>= 22.14`. */
 export function isSupportedNodeVersion(rawVersion = process.versions.node) {
   const cleaned = String(rawVersion).trim().replace(/^v/iu, '');
   const [rawMajor = '', rawMinor = ''] = cleaned.split('.');

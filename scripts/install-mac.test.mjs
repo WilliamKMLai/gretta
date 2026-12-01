@@ -145,11 +145,11 @@ describe('scripts/install-mac.sh & Install GRETTA.command', () => {
     assert.equal(pkg.scripts['install:mac'], 'bash scripts/install-mac.sh');
   });
 
-  it('validates Node >= 22.13 version helper and --certs-only CLI flag in setup.mjs', () => {
+  it('validates Node >= 22.14 version helper and --certs-only CLI flag in setup.mjs', () => {
     assert.equal(isSupportedNodeVersion('18.20.4'), false);
     assert.equal(isSupportedNodeVersion('v20.17.0'), false);
-    assert.equal(isSupportedNodeVersion('22.12.9'), false);
-    assert.equal(isSupportedNodeVersion('22.13.0'), true);
+    assert.equal(isSupportedNodeVersion('22.13.0'), false);
+    assert.equal(isSupportedNodeVersion('22.14.0'), true);
     assert.equal(isSupportedNodeVersion('v22.14.0'), true);
     assert.equal(isSupportedNodeVersion('v24.1.0'), true);
     assert.equal(isSupportedNodeVersion('invalid'), false);

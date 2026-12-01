@@ -29,10 +29,9 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          # pnpm 11 requires Node >= 22.13 (its store uses the built-in
-          # node:sqlite module, absent on Node 20). Node 20 is also being
-          # deprecated on GitHub runners.
-          node-version: 22.13.0
+          # pnpm 11 requires Node >= 22.13 (node:sqlite) and better-sqlite3@13
+          # prebuilt addons require Node-API v10, introduced in Node 22.14.0.
+          node-version: 22.14.0
           cache: pnpm
 
       - name: Install dependencies

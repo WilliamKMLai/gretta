@@ -206,7 +206,7 @@ describe('App shell', () => {
     });
   });
 
-  it('renders "replaced" badge in History and confirms before Clear all', async () => {
+  it('renders "replaced" badge in History and cancels Clear all', async () => {
     const user = userEvent.setup();
     useHistoryStore.setState({
       records: [
@@ -234,7 +234,7 @@ describe('App shell', () => {
     ).toBeInTheDocument();
     expect(useHistoryStore.getState().records).toHaveLength(1);
 
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
     await waitFor(
       () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -242,7 +242,26 @@ describe('App shell', () => {
       { timeout: 3000 },
     );
     expect(useHistoryStore.getState().records).toHaveLength(1);
+  });
 
+  it('clears all history after confirming Clear all', async () => {
+    const user = userEvent.setup();
+    useHistoryStore.setState({
+      records: [
+        {
+          id: 'rec-clear',
+          createdAt: new Date().toISOString(),
+          prompt: 'rewrite abstract',
+          response: 'Rewritten.',
+          model: 'llama3',
+          outcome: 'completed',
+        },
+      ],
+      activeRecordId: null,
+    });
+    renderApp();
+
+    await user.click(screen.getByRole('button', { name: 'History' }));
     await user.click(screen.getByRole('button', { name: 'Clear all' }));
     await user.click(
       await screen.findByRole('button', { name: 'Clear history' }, { timeout: 3000 }),

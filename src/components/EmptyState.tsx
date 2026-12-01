@@ -37,7 +37,7 @@ export function EmptyState({ icon, title, body, action }: EmptyStateProps): Reac
       <Subtitle2 as="h2" className={styles.title}>
         {title}
       </Subtitle2>
-      {body === undefined ? null : <Body1>{body}</Body1>}
+      {body === undefined ? null : <Body1 align="center">{body}</Body1>}
       {action}
     </div>
   );

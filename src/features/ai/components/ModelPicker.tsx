@@ -19,6 +19,12 @@ import { useSettingsStore } from '../../settings';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS, minWidth: 0 },
+  currentValue: {
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    minWidth: 0,
+  },
   dropdown: { minWidth: 0 },
   error: { color: tokens.colorPaletteRedForeground1 },
 });
@@ -61,11 +67,19 @@ export function ModelPicker(): ReactElement {
       : chatModels.length === 0
         ? 'No models installed'
         : 'Select a model';
+  const currentValue = selected === null || selected === '' ? placeholder : selected;
 
   return (
     <div className={styles.root}>
       <Dropdown
         className={styles.dropdown}
+        button={{
+          children: (
+            <span className={styles.currentValue} title={currentValue}>
+              {currentValue}
+            </span>
+          ),
+        }}
         aria-label="Model"
         placeholder={placeholder}
         disabled={models.isPending || models.isError || chatModels.length === 0}

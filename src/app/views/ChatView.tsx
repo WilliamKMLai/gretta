@@ -67,17 +67,32 @@ const useStyles = makeStyles({
     flexGrow: 0,
     minHeight: '8rem',
   },
+  controls: { flexShrink: 0 },
   stickyControls: {
     position: 'sticky',
     bottom: 0,
     zIndex: 1,
-    paddingTop: tokens.spacingVerticalXS,
+    paddingBlock: tokens.spacingVerticalXS,
     backgroundColor: tokens.colorNeutralBackground2,
     borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
   },
-  inputArea: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
+  inputArea: {
+    display: 'flex',
+    flexDirection: 'column',
+    flexShrink: 0,
+    gap: tokens.spacingVerticalXS,
+    padding: tokens.spacingHorizontalS,
+    backgroundColor: tokens.colorNeutralBackground1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: tokens.borderRadiusLarge,
+  },
   promptDescription: { color: tokens.colorNeutralForeground3 },
-  chipRow: { display: 'flex', alignItems: 'center', flexWrap: 'wrap' },
+  chipRow: {
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    columnGap: tokens.spacingHorizontalXXS,
+  },
   /** Drop feedback: the prompt box itself is the target, so it says so. */
   dropTarget: {
     outline: `2px dashed ${tokens.colorBrandStroke1}`,
@@ -85,6 +100,7 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
   },
   response: { flexGrow: 1, minHeight: 0 },
+  resultActions: { flexShrink: 0 },
 });
 
 export interface ChatViewProps {
@@ -346,8 +362,9 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
           <DocumentFigureButton available={hostInfo.available} disabled={active} />
         </div>
       </div>
-      <div className={compact ? styles.stickyControls : undefined}>
+      <div className={mergeClasses(styles.controls, compact && styles.stickyControls)}>
         <GenerationControls
+          compact={compact}
           onGenerate={startGenerate}
           onStop={generation.stop}
           generateDisabledReason={generateDisabledReason}
@@ -356,13 +373,17 @@ export function ChatView({ hostInfo }: ChatViewProps): ReactElement {
       <div className={mergeClasses(styles.response, compact && styles.responseCompact)}>
         <ResponseView onRetry={generation.retry} compact={compact} />
       </div>
-      <ResultActionsBar
-        text={streamText}
-        record={activeRecord}
-        onRefine={startRefine}
-        refineDisabled={active}
-        compact={compact}
-      />
+      {streamText !== '' ? (
+        <div className={styles.resultActions}>
+          <ResultActionsBar
+            text={streamText}
+            record={activeRecord}
+            onRefine={startRefine}
+            refineDisabled={active}
+            compact={compact}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

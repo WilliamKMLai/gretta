@@ -28,6 +28,7 @@ import {
   ChevronDownRegular,
   ChevronRightRegular,
   CopyRegular,
+  DocumentTextRegular,
 } from '@fluentui/react-icons';
 import { getServices } from '../../../app/services';
 import { EmptyState } from '../../../components/EmptyState';
@@ -55,9 +56,25 @@ const useStyles = makeStyles({
     minHeight: 0,
     overflowY: 'auto',
     padding: tokens.spacingHorizontalM,
-    borderRadius: tokens.borderRadiusMedium,
+    borderRadius: tokens.borderRadiusLarge,
     backgroundColor: tokens.colorNeutralBackground1,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  empty: {
+    flexGrow: 1,
+    borderRadius: tokens.borderRadiusLarge,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground1,
+  },
+  emptyIcon: {
+    display: 'grid',
+    placeItems: 'center',
+    width: '36px',
+    height: '36px',
+    fontSize: '20px',
+    borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorBrandBackground2,
+    color: tokens.colorBrandForeground2,
   },
   /**
    * Compact pane: the parent scrolls, so this must size to its content and be
@@ -327,11 +344,17 @@ export function ResponseView({ onRetry, compact = false }: ResponseViewProps = {
   return (
     <div className={mergeClasses(styles.root, status !== 'idle' && compact && styles.rootCompact)}>
       {status === 'idle' ? (
-        <EmptyState
-          icon="✍️"
-          title="Ready when you are"
-          body="Pick a model, write a prompt, and press ⌘/Ctrl+Enter."
-        />
+        <div className={styles.empty}>
+          <EmptyState
+            icon={
+              <span className={styles.emptyIcon}>
+                <DocumentTextRegular />
+              </span>
+            }
+            title="Ready when you are"
+            body="Pick a model, write a prompt, and press ⌘/Ctrl+Enter."
+          />
+        </div>
       ) : (
         <>
           {status === 'connecting' ? (

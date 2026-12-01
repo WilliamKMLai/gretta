@@ -3,6 +3,6 @@ packages:
 allowBuilds:
   esbuild: true
   unrs-resolver: true
-  # better-sqlite3 ships a native addon; without its install script the
-  # knowledge-base companion cannot open its index (DECISIONS.md ADR-020).
+  # better-sqlite3 ships Node-API v10 prebuilds (Node >= 22.14) and falls back
+  # to node-gyp when no prebuilt binary matches the host (DECISIONS.md ADR-020).
   better-sqlite3: true

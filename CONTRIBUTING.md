@@ -3,7 +3,7 @@
 ## Setup
 
 ```bash
-pnpm setup     # checks Node >= 22.13, enables pnpm, installs deps, trusts HTTPS cert, checks Ollama
+pnpm setup     # checks Node >= 22.14, enables pnpm, installs deps, trusts HTTPS cert, checks Ollama
 pnpm start     # sideloads manifest + runs Vite (:3000), Mac proxy (:11435), and KB companion (:11436)
 ```
 

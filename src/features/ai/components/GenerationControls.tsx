@@ -15,11 +15,21 @@ const useStyles = makeStyles({
     flexWrap: 'wrap',
     gap: tokens.spacingHorizontalS,
     padding: 0,
+    '@media (max-width: 345px)': {
+      gap: tokens.spacingHorizontalXS,
+    },
+  },
+  button: {
+    minWidth: 'auto',
+    '@media (max-width: 345px)': {
+      paddingInline: tokens.spacingHorizontalS,
+    },
   },
 });
 
 export interface GenerationControlsProps {
   onGenerate: () => void;
+  compact?: boolean;
   /**
    * Phase 7: Stop must abort the in-flight request (useGeneration.stop), not
    * just flip the machine — falling back to the store's `cancel` keeps the
@@ -32,6 +42,7 @@ export interface GenerationControlsProps {
 
 export function GenerationControls({
   onGenerate,
+  compact = false,
   onStop,
   generateDisabledReason,
 }: GenerationControlsProps): ReactElement {
@@ -74,6 +85,7 @@ export function GenerationControls({
     }
   }, [active]);
 
+  const size = compact ? 'small' : 'medium';
   const generateTooltip = vetoed ? generateDisabledReason : 'Generate response (⌘/Ctrl+Enter)';
 
   return (
@@ -89,6 +101,8 @@ export function GenerationControls({
           ref={(node: HTMLButtonElement | null) => {
             generateRef.current = node;
           }}
+          className={styles.button}
+          size={size}
           appearance="primary"
           icon={<SendRegular />}
           disabled={active}
@@ -110,6 +124,8 @@ export function GenerationControls({
           ref={(node: HTMLButtonElement | null) => {
             stopRef.current = node;
           }}
+          className={styles.button}
+          size={size}
           icon={<StopRegular />}
           disabled={!active}
           aria-keyshortcuts="Escape"
@@ -124,6 +140,8 @@ export function GenerationControls({
         </Button>
       </Tooltip>
       <Button
+        className={styles.button}
+        size={size}
         appearance="subtle"
         icon={<DismissRegular />}
         disabled={active || !hasOutput}

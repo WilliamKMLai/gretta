@@ -60,21 +60,31 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     backgroundColor: tokens.colorNeutralBackground2,
   },
+  header: {
+    display: 'flex',
+    flexDirection: 'column',
+    flexShrink: 0,
+    backgroundColor: tokens.colorNeutralBackground1,
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  brandRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: tokens.spacingHorizontalS,
+    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
+  },
   headerPersonalityClearance: {
     // Office's personality menu (the ⓘ) overlays the TOP-RIGHT of the pane's
     // web content on Mac and Office on the web (documented platform behavior);
     // reserve clearance so our rightmost control stays visible and clickable.
     paddingRight: '30px',
   },
-  header: {
+  brand: {
     display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXS,
-    padding: tokens.spacingHorizontalM,
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-    backgroundColor: tokens.colorNeutralBackground1,
+    alignItems: 'center',
+    gap: tokens.spacingHorizontalXS,
   },
-  brandRow: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS },
   /**
    * The knowledge-graph mark, at the size the ribbon uses. Rendered from the
    * same asset as the Office icons so the pane and the ribbon never drift.
@@ -90,20 +100,50 @@ const useStyles = makeStyles({
    * so it stays legible across the light, dark, and Match-Word themes.
    */
   brandWord: {
-    fontSize: '17px',
-    fontWeight: 700,
-    letterSpacing: '0.16em',
+    fontSize: tokens.fontSizeBase400,
+    fontWeight: tokens.fontWeightBold,
+    letterSpacing: '0.1em',
     lineHeight: 1.2,
     color: tokens.colorNeutralForeground1,
     userSelect: 'none',
-    '@media (max-width: 330px)': {
+    '@media (max-width: 300px)': {
       display: 'none',
     },
   },
-  spacer: { flexGrow: 1 },
   navToolbar: { padding: 0, gap: tokens.spacingHorizontalXXS },
-  pickers: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS },
-  picker: { flexGrow: 1, flexBasis: '140px', minWidth: 0 },
+  activeNav: {
+    '&[aria-pressed="true"]': {
+      backgroundColor: tokens.colorBrandBackground2,
+      color: tokens.colorBrandForeground2,
+    },
+    '&[aria-pressed="true"]:hover': {
+      backgroundColor: tokens.colorBrandBackground2Hover,
+      color: tokens.colorBrandForeground2Hover,
+    },
+  },
+  pickers: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+    gap: tokens.spacingHorizontalS,
+    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
+    backgroundColor: tokens.colorNeutralBackground2,
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+    '@media (max-width: 270px)': {
+      gridTemplateColumns: 'minmax(0, 1fr)',
+    },
+  },
+  picker: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: tokens.spacingVerticalXXS,
+    minWidth: 0,
+  },
+  pickerLabel: {
+    color: tokens.colorNeutralForeground2,
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase200,
+    fontWeight: tokens.fontWeightSemibold,
+  },
   main: {
     flexGrow: 1,
     minHeight: 0, // load-bearing: hands scroll ownership to the views
@@ -148,26 +188,27 @@ export function App({ hostInfo }: AppProps): ReactElement {
           }}
         >
           <Toaster toasterId={APP_TOASTER_ID} />
-          <header
-            className={mergeClasses(
-              styles.header,
-              personalityMenuClearance && styles.headerPersonalityClearance,
-            )}
-          >
-            <div className={styles.brandRow}>
-              <img
-                src="assets/gretta-icon-64.png"
-                alt=""
-                aria-hidden="true"
-                className={styles.brandMark}
-              />
-              <span
-                className={styles.brandWord}
-                title="Generative Research Engine for Technical Text Authoring"
-              >
-                GRETTA
-              </span>
-              <div className={styles.spacer} />
+          <header className={styles.header}>
+            <div
+              className={mergeClasses(
+                styles.brandRow,
+                personalityMenuClearance && styles.headerPersonalityClearance,
+              )}
+            >
+              <div className={styles.brand}>
+                <img
+                  src="assets/gretta-icon-64.png"
+                  alt=""
+                  aria-hidden="true"
+                  className={styles.brandMark}
+                />
+                <span
+                  className={styles.brandWord}
+                  title="Generative Research Engine for Technical Text Authoring"
+                >
+                  GRETTA
+                </span>
+              </div>
               {/*
                * Starting fresh is a navigation action, not something buried in
                * whichever pane you happen to be in. It was tried inside the
@@ -179,6 +220,7 @@ export function App({ hostInfo }: AppProps): ReactElement {
                 <Tooltip content="New prompt" relationship="label" withArrow>
                   <Button
                     appearance="subtle"
+                    size="small"
                     icon={<AddRegular />}
                     aria-label="New prompt"
                     onClick={() => {
@@ -193,7 +235,9 @@ export function App({ hostInfo }: AppProps): ReactElement {
                 </Tooltip>
                 <Tooltip content="Past generations" relationship="label" withArrow>
                   <ToggleButton
+                    className={styles.activeNav}
                     appearance="subtle"
+                    size="small"
                     icon={<HistoryRegular />}
                     aria-label="History"
                     checked={view === 'history'}
@@ -204,7 +248,9 @@ export function App({ hostInfo }: AppProps): ReactElement {
                 </Tooltip>
                 <Tooltip content="Knowledge base" relationship="label" withArrow>
                   <ToggleButton
+                    className={styles.activeNav}
                     appearance="subtle"
+                    size="small"
                     icon={<LibraryRegular />}
                     aria-label="Knowledge base"
                     checked={view === 'knowledge-base'}
@@ -215,7 +261,9 @@ export function App({ hostInfo }: AppProps): ReactElement {
                 </Tooltip>
                 <Tooltip content="Find literature" relationship="label" withArrow>
                   <ToggleButton
+                    className={styles.activeNav}
                     appearance="subtle"
+                    size="small"
                     icon={<BookSearchRegular />}
                     aria-label="Literature"
                     checked={view === 'literature'}
@@ -226,7 +274,9 @@ export function App({ hostInfo }: AppProps): ReactElement {
                 </Tooltip>
                 <Tooltip content="Settings" relationship="label" withArrow>
                   <ToggleButton
+                    className={styles.activeNav}
                     appearance="subtle"
+                    size="small"
                     icon={<SettingsRegular />}
                     aria-label="Settings"
                     checked={view === 'settings'}
@@ -240,9 +290,15 @@ export function App({ hostInfo }: AppProps): ReactElement {
             {view === 'chat' ? (
               <div className={styles.pickers}>
                 <div className={styles.picker}>
+                  <span aria-hidden="true" className={styles.pickerLabel}>
+                    Model
+                  </span>
                   <ModelPicker />
                 </div>
                 <div className={styles.picker}>
+                  <span aria-hidden="true" className={styles.pickerLabel}>
+                    Prompt template
+                  </span>
                   <PromptPicker />
                 </div>
               </div>

@@ -206,6 +206,33 @@ test('shell renders and views switch', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Generate' })).toBeVisible();
 });
 
+test('keeps generation reachable in a narrow, short task pane', async ({ page }) => {
+  await page.setViewportSize({ width: 280, height: 460 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await stubOfficeJs(page);
+  await mockOllamaPage(page, {
+    models: [LLAMA_MODEL],
+    chatChunks: ['Revised ', 'abstract.'],
+  });
+  await page.goto('/taskpane.html');
+
+  const navigation = page.getByRole('toolbar', { name: 'Navigation' });
+  await expect(navigation).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+
+  await page.getByRole('textbox', { name: 'Prompt' }).fill('Revise the abstract.');
+  const generate = page.getByRole('button', { name: 'Generate' });
+  await expect(generate).toBeEnabled();
+  await expect(generate).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('toolbar', { name: 'Result actions' })).toHaveCount(0);
+  await generate.click();
+
+  await expect(page.getByText('Revised abstract.')).toBeVisible();
+  await expect(page.getByRole('toolbar', { name: 'Result actions' })).toBeVisible();
+});
+
 test('selects mock document text, streams NDJSON response, and replaces selection', async ({
   page,
 }) => {
